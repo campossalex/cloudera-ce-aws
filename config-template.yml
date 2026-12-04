@@ -79,7 +79,7 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 #
 # single_node_instance_type: "r5a.2xlarge"     # 8 vCPU / 64 GB; use r5a.4xlarge for heavier tests
 # single_node_root_volume_size: 500             # GB
-# single_node_enable_hbase: false
+# single_node_enable_hbase: true             # HBase Master, RegionServer, and REST server
 # single_node_enable_kafka: true
 # single_node_enable_schema_registry: true
 # single_node_enable_smm: true                  # requires Kafka

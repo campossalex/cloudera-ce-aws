@@ -41,7 +41,7 @@ ansible-navigator run playbooks/infrastructure.yml playbooks/services.yml playbo
 
 ### Single-Node Test Cluster
 
-For quick, **non-secured** testing, deploy everything on one EC2 instance: Cloudera Manager plus HDFS, YARN, Hive (Metastore and HiveServer2), Impala, Hue (Data Explorer), Kafka, Schema Registry, Streams Messaging Manager, and Flink. Kerberos, TLS, FreeIPA, and Ranger are not set up, and all UIs use plain HTTP, so use it only for test data.
+For quick, **non-secured** testing, deploy everything on one EC2 instance: Cloudera Manager plus HDFS, YARN, Hive (Metastore and HiveServer2), HBase (with the REST server), Impala, Hue (Data Explorer), Kafka, Schema Registry, Streams Messaging Manager, and Flink. Kerberos, TLS, FreeIPA, and Ranger are not set up, and all UIs use plain HTTP, so use it only for test data.
 
 **1. Prerequisites**
 

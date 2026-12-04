@@ -865,6 +865,7 @@
         hbase_roles: "{{ (single_node_enable_hbase | bool) | ternary([
           {'service': 'hbase', 'type': 'MASTER'},
           {'service': 'hbase', 'type': 'REGIONSERVER'},
+          {'service': 'hbase', 'type': 'HBASERESTSERVER'},
           {'service': 'hbase', 'type': 'GATEWAY'}], []) }}"
         kafka_roles: "{{ (single_node_enable_kafka | bool) | ternary([
           {'service': 'kafka', 'type': 'KAFKA_BROKER'},
@@ -982,6 +983,7 @@
       - zookeeper
       - hdfs
       - yarn
+      - hbase
       - kafka
       - schemaregistry
       - hive
@@ -1049,6 +1051,8 @@
           - "{{ (single_node_enable_smm | bool) | ternary('SMM UI:           http://' ~ node_ip ~ ':9991', 'SMM:              disabled') }}"
           - "{{ (single_node_enable_schema_registry | bool) | ternary('Schema Registry:  http://' ~ node_ip ~ ':7788', 'Schema Registry:  disabled') }}"
           - "{{ (single_node_enable_flink | bool) | ternary('Flink History:    http://' ~ node_ip ~ ':18211  (SQL client: flink-sql-client on the node)', 'Flink:            disabled') }}"
+          - "{{ (single_node_enable_hbase | bool) | ternary('HBase Master UI:  http://' ~ node_ip ~ ':16010', 'HBase:            disabled') }}"
+          - "{{ (single_node_enable_hbase | bool) | ternary('HBase REST:       http://' ~ node_ip ~ ':20550  (info UI port 8085)', 'HBase REST:       disabled') }}"
           - "{{ (single_node_enable_kafka | bool) | ternary('Kafka bootstrap:  ' ~ node_fqdn ~ ':9092', 'Kafka:            disabled') }}"
           - "SSH:              ssh -F {{ name_prefix }}-ssh.config node"
           - "Service UIs link to {{ node_fqdn }}; add '{{ node_ip }} {{ node_fqdn }}' to your local /etc/hosts to follow them."

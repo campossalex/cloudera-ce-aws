@@ -28,8 +28,8 @@ A lightweight alternative to the 10-node deployment: **one EC2 instance** runs P
     - ZooKeeper, HDFS (replication factor 1), YARN, Tez
     - Hive Metastore and HiveServer2 (Hive on Tez)
     - Kafka (KRaft, internal topics at replication factor 1), Schema Registry, and Streams Messaging Manager (SMM)
+    - HBase (Master, RegionServer, and REST server)
     - Impala, Hue (Data Explorer), and Flink (Cloudera Streaming Analytics, without SQL Stream Builder)
-    - HBase, off by default
 
 Every service that needs a database (Cloudera Manager, Hive Metastore, Hue, Schema Registry, SMM) uses the same local PostgreSQL instance, without TLS. Hue's PostgreSQL driver (`psycopg2`) is built from source for Hue's Python 3.11, as Cloudera's documentation requires.
 
@@ -66,6 +66,8 @@ At the end, the playbook prints the endpoints:
 | Streams Messaging Manager | `http://<public-ip>:9991` |
 | Schema Registry | `http://<public-ip>:7788` |
 | Flink History Server | `http://<public-ip>:18211` |
+| HBase Master | `http://<public-ip>:16010` |
+| HBase REST server | `http://<public-ip>:20550` (info UI: port 8085) |
 | Kafka bootstrap | `<fqdn>:9092` |
 
 Links inside the UIs use the node's internal FQDN (`<name_prefix>-node-01.cldr.arpa`). To follow them, add `<public-ip> <fqdn>` to your local `/etc/hosts`.
@@ -110,7 +112,7 @@ Override these in `config.yml`:
 |----------|---------|---------|
 | `single_node_instance_type` | `r5a.2xlarge` | 8 vCPU / 64 GB. Use `r5a.4xlarge` for heavier workloads |
 | `single_node_root_volume_size` | `500` | Root volume size in GB |
-| `single_node_enable_hbase` | `false` | Deploy HBase Master and RegionServer |
+| `single_node_enable_hbase` | `true` | Deploy HBase Master, RegionServer, and REST server |
 | `single_node_enable_kafka` | `true` | Deploy a Kafka broker and KRaft controller |
 | `single_node_enable_schema_registry` | `true` | Deploy Schema Registry (and its database) |
 | `single_node_enable_smm` | `true` | Deploy Streams Messaging Manager (and its database); requires Kafka |
