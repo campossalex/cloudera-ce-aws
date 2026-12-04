@@ -1,0 +1,171 @@
+# Copyright 2026 Cloudera, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Defaults for general cluster deployment for the Community Edition
+
+---
+
+###
+#
+# The parameters below are necessary to manage most deployments.
+# You can override them as necessary either in a config.yml file (or other
+# variable file) or by hardcoding the variables within a playbook.
+#
+###
+
+### Community Edition requirements
+
+# Version is what is found in the support matrix, e.g. label
+# Release is what is found in the archive, e.g. URL path
+
+cloudera_manager_version: "7.13.2 SP2"
+cloudera_manager_release: "7.13.2.20000" # e.g. "7.13.1.400"
+
+cloudera_runtime_version: "7.3.2 SP2" # e.g. "7.1.9 SP1"
+cloudera_runtime_release: "7.3.2.20000" # e.g. "7.1.9.1000"
+
+cloudera_parcels:
+  CDH: "7.3.2-1.cdh7.3.2.p20000.83281140"
+cloudera_parcel_csds: []
+cloudera_parcel_repo_urls:
+  - https://archive.cloudera.com/p/cdh7/{{ cloudera_runtime_release }}/parcels/
+  - https://archive.cloudera.com/cdh7/{{ cloudera_runtime_release }}/parcels/
+
+# Define the SSH private key file or have one generated for you
+# ssh_pem_file: "{{ lookup('ansible.builtin.env', 'SSH_PRIVATE_KEY_FILE') }}"
+
+jdk_version: 17
+caddy_self_signed: true
+kerberos_realm: "CLDR.ARPA" # The Kerberos realm managed by the local FreeIPA server
+dns_domain: "cldr.arpa" # Non-routable, internal domain managed by the local FreeIPA server
+public_domain: "nip.io" # Externally routable domain for reverse proxy endpoints
+
+### ECS-specific versions (only used when ecs_masters group is populated)
+# ecs_version: 1.5.5-h2000
+# ecs_parcels:
+#   ECS: 1.5.5-h2000-b238-ecs-1.5.5-h2000-b238.p0.75107051
+# ecs_parcel_repo_url: https://archive.cloudera.com/p/cdp-pvc-ds/{{ ecs_version }}/parcels/
+
+### Feature toggles (see services.yml for usage)
+enable_prometheus: true
+enable_freeipa_wildcard_profile: true
+enable_postgres_tls: true
+enable_prereq_freeipa_client: true
+
+### Single-node, non-secured topology (see playbooks/single-node-*.yml)
+single_node_instance_type: "r5a.2xlarge"
+single_node_root_volume_size: 500
+single_node_cluster_name: single-node-cluster
+single_node_enable_hbase: false
+single_node_enable_kafka: true
+single_node_enable_hue: true
+single_node_enable_impala: true
+single_node_enable_flink: true
+single_node_enable_smm: true # requires Kafka
+single_node_enable_schema_registry: true
+
+# Cloudera Streaming Analytics (Flink) parcel and CSD, used when single_node_enable_flink is true
+single_node_csa_release: "1.18.2.0"
+single_node_flink_parcel_version: "1.20.5-csa1.18.2.0-85462441"
+single_node_flink_parcel_repo_url: "https://archive.cloudera.com/p/csa/{{ single_node_csa_release }}/parcels/"
+single_node_flink_csd_url: "https://archive.cloudera.com/p/csa/{{ single_node_csa_release }}/csd/FLINK-{{ single_node_flink_parcel_version }}.jar"
+
+# Extra libraries placed in Flink's lib/ so jobs and the SQL client can use
+# Kafka, the Hive Metastore (Hive catalog), and Iceberg without bundling them.
+# Paths are globs relative to /opt/cloudera/parcels; each must match exactly one jar.
+single_node_flink_parcel_libs:
+  - FLINK/lib/flink/opt/cloudera/iceberg/iceberg-flink-runtime-1.20-*.jar # Iceberg
+  - FLINK/lib/flink/opt/cloudera/connectors/flink-connector-hive_2.12-*.jar # Hive catalog / HMS
+  - CDH/jars/hive-exec-3.1.3000.*[0-9].jar # Hive Metastore client classes (not the -core jar)
+  - CDH/jars/libfb303-*.jar
+  - CDH/jars/antlr-runtime-3.5.2.jar
+  - CDH/jars/hadoop-mapreduce-client-core-[0-9]*.jar # JobConf, absent from the YARN container classpath
+# Not shipped in the CSA parcel (outside SSB), so fetched with pinned checksums:
+# the Kafka SQL connector, and the Flink SQL client that the parcel's
+# flink-sql-client wrapper expects. dir is lib, opt, or bin under lib/flink.
+single_node_flink_maven_repo: "https://repository.cloudera.com/repository/cloudera-repos/org/apache/flink"
+single_node_flink_downloads:
+  - dir: lib
+    url: "{{ single_node_flink_maven_repo }}/flink-sql-connector-kafka/3.4-csa{{ single_node_csa_release }}/flink-sql-connector-kafka-3.4-csa{{ single_node_csa_release }}.jar"
+    checksum: "sha1:797a2f322844b4ee379c53259983b7600a951153"
+  - dir: opt
+    url: "{{ single_node_flink_maven_repo }}/flink-sql-client/1.20.5-csa{{ single_node_csa_release }}/flink-sql-client-1.20.5-csa{{ single_node_csa_release }}.jar"
+    checksum: "sha1:ca555e0fb9c7c41d4b7aaa78a0a5f1a161a2ab13"
+  - dir: opt
+    url: "{{ single_node_flink_maven_repo }}/flink-sql-gateway/1.20.5-csa{{ single_node_csa_release }}/flink-sql-gateway-1.20.5-csa{{ single_node_csa_release }}.jar"
+    checksum: "sha1:fa367e5823e4b9c6171f434089f4663ef73fb422"
+  - dir: bin
+    url: "https://raw.githubusercontent.com/apache/flink/release-1.20.5/flink-table/flink-sql-client/bin/sql-client.sh"
+    checksum: "sha256:0d51525b78e78c31d6e78877fe6fd6dc8befda9a87553d60e39718666f290361"
+
+# Derived: parcels, repositories, and CSDs for the single-node cluster
+single_node_parcels: "{{ cloudera_parcels | combine((single_node_enable_flink | bool) | ternary({'FLINK': single_node_flink_parcel_version}, {})) }}"
+single_node_parcel_repo_urls: "{{ cloudera_parcel_repo_urls + ((single_node_enable_flink | bool) | ternary([single_node_flink_parcel_repo_url], [])) }}"
+single_node_csds: "{{ (single_node_enable_flink | bool) | ternary([single_node_flink_csd_url], []) }}"
+
+### Foundational credentials
+cloudera_manager_database_password: "{{ common_password }}"
+cloudera_manager_admin_password: "{{ common_password }}"
+reports_manager_password: "{{ common_password }}"
+freeipa_password: "{{ common_password }}"
+database_admin_user: "db_admin"
+database_admin_password: "{{ common_password }}"
+pgadmin_default_email: "{{ owner_email }}"
+pgadmin_default_password: "{{ common_password }}"
+grafana_security_admin_password: "{{ common_password }}"
+
+### Services credentials
+ranger_password: "{{ common_password }}"
+hive_password: "{{ common_password }}"
+knox_password: "{{ common_password }}"
+ssb_admin_password: "{{ common_password }}"
+ssb_mve_password: "{{ common_password }}"
+hue_password: "{{ common_password }}"
+smm_password: "{{ common_password }}"
+
+### Cloudera-only requirements
+ingress_cidr: ["{{ lookup('ansible.builtin.url', 'https://api.ipify.org') }}/32"] # List of CIDRs for firewall/Security Groups
+asset_tags:
+  deployment: "{{ name_prefix }}"
+  deploy-tool: cloudera-deploy
+  cloudera-project: "PVC Community Edition"
+  owner: "{{ owner_email }}"
+
+### External Auth User Mappings with FreeIPA
+external_auth_user_mappings:
+  - name: cdp-admins
+    type: LDAP
+    auth_roles:
+      - ROLE_ADMIN
+  - name: cdp-users
+    type: LDAP
+    auth_roles:
+      - ROLE_OPERATOR
+
+### Grafana Authentication with FreeIPA
+grafana_bind_password: "{{ common_password }}"
+grafana_auth_groups:
+  - name: "grafana-admins"
+    desc: "Full admin access in Grafana"
+  - name: "grafana-editors"
+    desc: "Dashboard editing access in Grafana"
+  - name: "grafana-viewers"
+    desc: "Read-only access in Grafana"
+
+# Pin FreeIPA package to overcome missing Samba package issue
+freeipa_client_packages:
+  - "ipa-client-4.12.2-14.el9_6"
+freeipa_server_packages:
+  - "ipa-server-4.12.2-14.el9_6"
+  - "ipa-server-dns-4.12.2-14.el9_6"

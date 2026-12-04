@@ -1,0 +1,1054 @@
+---
+# Copyright 2026 Cloudera, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+# Single-node, non-secured cluster (testing only)
+#
+# Installs everything on the one host from single-node-infrastructure.yml:
+#   OS prerequisites, PostgreSQL, Cloudera Manager (plain HTTP on 7180),
+#   Cloudera Management Service, and a cluster with every role on the node.
+#
+# Deliberately skipped: FreeIPA, DNS server, Kerberos, LDAP, TLS/AutoTLS,
+# reverse proxy, Ranger, Knox, Atlas, Solr, Ozone, Prometheus/Grafana.
+#
+# Run with the single-node inventory:
+#   ansible-navigator run playbooks/single-node-cluster.yml -i inventory-single-node.yml -e @config.yml
+
+- name: Ensure inventory readiness
+  hosts: single_node
+  gather_facts: false
+  tags:
+    - always
+  tasks:
+    - name: Check if host is ready
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+- name: Ensure remote_tmp for escalated user
+  hosts: single_node
+  gather_facts: false
+  become: true
+  tags:
+    - readiness
+  tasks:
+    - name: Configure remote_tmp for escalated user
+      ansible.builtin.file:
+        path: "{{ ansible_remote_tmp | default('~/.ansible/tmp') | expanduser }}"
+        state: directory
+        mode: "0755"
+        recurse: true
+
+- name: Configure OS, hostname, and DNS resolution
+  hosts: single_node
+  gather_facts: true
+  become: true
+  tags:
+    - system
+  vars:
+    tf_inventory: "{{ playbook_dir }}/../tf_single_node_aws"
+    vpc_cidr: "{{ lookup('cloud.terraform.tf_output', 'vpc', project_path=tf_inventory)['cidr_block'] }}"
+    # The FQDN resolves to the private IP via /etc/hosts; everything else goes to the AWS resolver
+    network_ip_address: "{{ private_ip }}"
+    network_dns_domain: "{{ dns_domain }}"
+    network_dns_forwarders:
+      - "{{ vpc_cidr | ansible.utils.ipmath(2) }}"
+  roles:
+    - cloudera.exe.prereq_os
+    - cloudera.exe.prereq_network_dns
+
+- name: Configure host for Cloudera deployment
+  hosts: single_node
+  gather_facts: true
+  become: true
+  tags:
+    - system
+  roles:
+    - cloudera.exe.prereq_thp
+    - cloudera.exe.prereq_rngd
+    - cloudera.exe.prereq_kernel
+    - cloudera.exe.prereq_firewall
+    - cloudera.exe.prereq_services
+    - cloudera.exe.prereq_selinux
+    - cloudera.exe.prereq_python
+    - cloudera.exe.prereq_jdk
+    - cloudera.exe.prereq_supported
+
+- name: Configure host for cluster services
+  hosts: single_node
+  gather_facts: true
+  become: true
+  tags:
+    - prereqs
+  pre_tasks:
+    - name: Ensure service groups exist
+      ansible.builtin.group:
+        name: "{{ item }}"
+        state: present
+      loop:
+        - hadoop
+        - spark
+  roles:
+    - role: cloudera.exe.prereq_zookeeper
+    - role: cloudera.exe.prereq_hdfs
+    - role: cloudera.exe.prereq_yarn
+    - role: cloudera.exe.prereq_hive
+    - role: cloudera.exe.prereq_hbase
+      when: single_node_enable_hbase | bool
+    - role: cloudera.exe.prereq_kafka
+      when: single_node_enable_kafka | bool
+    - role: cloudera.exe.prereq_hue
+      when: single_node_enable_hue | bool
+    - role: cloudera.exe.prereq_impala
+      when: single_node_enable_impala | bool
+    - role: cloudera.exe.prereq_flink
+      when: single_node_enable_flink | bool
+    - role: cloudera.exe.prereq_smm
+      when: single_node_enable_smm | bool
+  post_tasks:
+    # The CDH parcel installs an alternative into this directory on activation
+    # (ozone-filesystem-hadoop3.jar); without it the link is skipped and the
+    # YARN MapReduce framework upload fails during First Run.
+    - name: Ensure the HDFS state directory exists before parcel activation
+      ansible.builtin.file:
+        path: /var/lib/hadoop-hdfs
+        state: directory
+        owner: hdfs
+        group: hadoop
+        mode: "0755"
+
+- name: Provision PostgreSQL (no TLS)
+  hosts: single_node
+  gather_facts: true
+  become: true
+  tags:
+    - database
+  vars:
+    create_database_admin_user: true
+    postgresql_tls_enabled: false
+    # Unused while TLS is disabled, but referenced by the role's templated options
+    postgresql_tls_cert_path: /etc/pki/tls/certs/postgres.crt
+    postgresql_tls_key_path: /etc/pki/tls/private/postgres.key
+    postgresql_tls_ca_path: /etc/pki/tls/certs/ca-bundle.crt
+  pre_tasks:
+    # prereq_python may repoint /usr/bin/python3 to a newer interpreter, so the
+    # OS python3-psycopg2 package (built for the stock Python) is not enough.
+    # Install psycopg2 into whichever interpreter Ansible actually uses.
+    - name: Ensure pip for the Python Ansible uses on the node
+      ansible.builtin.command:
+        cmd: "{{ ansible_python.executable }} -m ensurepip --upgrade"
+      register: __ensurepip
+      changed_when: "'Successfully installed' in __ensurepip.stdout"
+      failed_when: false
+
+    - name: Ensure psycopg2 for the Python Ansible uses on the node
+      ansible.builtin.command:
+        cmd: "{{ ansible_python.executable }} -m pip install psycopg2-binary"
+      register: __psycopg
+      changed_when: "'Successfully installed' in __psycopg.stdout"
+  roles:
+    - cloudera.exe.postgresql_server
+
+- name: Configure databases
+  hosts: single_node
+  gather_facts: true
+  become: true
+  tags:
+    - database
+  vars:
+    cloudera_manager_database_type: postgresql
+    database_type: postgresql
+    database_host: localhost
+  roles:
+    - role: cloudera.exe.prereq_cm_database
+    - role: cloudera.exe.prereq_hive_database
+    - role: cloudera.exe.prereq_hue_database
+      when: single_node_enable_hue | bool
+    - role: cloudera.exe.prereq_smm_database
+      when: single_node_enable_smm | bool
+      vars:
+        smm_password: "{{ common_password }}"
+    - role: cloudera.exe.prereq_schemaregistry_database
+      when: single_node_enable_schema_registry | bool
+      vars:
+        schemaregistry_password: "{{ common_password }}"
+
+# Data Explorer (Hue) needs psycopg2 >= 2.9.6 in the Python 3.11/3.12 it runs on
+# to use a PostgreSQL backend; the version pulled in by the CM agent is too old.
+# From 7.3.1.100 CHF1 Cloudera asks for psycopg2 built from source (not -binary).
+# https://docs.cloudera.com/cdp-private-cloud-base/7.3.2/cdp-private-cloud-base-installation/topics/cdpdc-installing-psycopg2-package.html
+- name: Install psycopg2 for Data Explorer (Hue)
+  hosts: single_node
+  gather_facts: true
+  become: true
+  tags:
+    - hue_prereqs
+  vars:
+    hue_python: python3.11
+  tasks:
+    - name: Install psycopg2 build dependencies
+      when: single_node_enable_hue | bool
+      ansible.builtin.dnf:
+        name:
+          - gcc
+          - "{{ hue_python }}-devel"
+          - "{{ hue_python }}-pip"
+          - libpq-devel # provides pg_config
+        state: present
+
+    - name: Install psycopg2 for the Hue Python interpreter
+      when: single_node_enable_hue | bool
+      ansible.builtin.pip:
+        name: psycopg2>=2.9.6
+        executable: "pip{{ hue_python | regex_replace('^python', '') }}"
+        extra_args: --no-binary psycopg2
+
+- name: Install Cloudera Manager server and agent
+  hosts: single_node
+  gather_facts: true
+  become: true
+  tags:
+    - cm_server
+  vars:
+    cm_license_path: "{{ lookup('env', 'CDP_LICENSE_FILE') }}"
+    cloudera_manager_repo_username: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).uuid }}"
+    cloudera_manager_repo_password: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).password }}"
+    cloudera_manager_database_host: "{{ inventory_hostname }}"
+    cloudera_manager_database_port: 5432
+    cloudera_manager_host: "{{ inventory_hostname }}"
+  roles:
+    - cloudera.exe.cm_repo
+    - cloudera.exe.prereq_cloudera_manager
+    - cloudera.exe.postgresql_client
+    - cloudera.exe.cm_server
+    - cloudera.exe.cm_agent
+  post_tasks:
+    # Service definitions not bundled with CM (Flink); restarts CM when one is added
+    - name: Install additional CSDs
+      when: single_node_csds | length > 0
+      ansible.builtin.include_role:
+        name: cloudera.exe.cm_csd
+      vars:
+        cloudera_manager_csds: "{{ single_node_csds }}"
+
+    # The console is reached by public IP, which does not match the node's FQDN.
+    # With host header injection prevention on, CM rejects the login POST
+    # (/j_spring_security_check). Turn it off; this deployment is for testing only.
+    - name: Disable host header injection prevention in CM server defaults
+      ansible.builtin.lineinfile:
+        path: /etc/default/cloudera-scm-server
+        regexp: '^export CMF_FF_PREVENT_HOST_HEADER_INJECTION='
+        line: 'export CMF_FF_PREVENT_HOST_HEADER_INJECTION="false"'
+        state: present
+        create: true
+        mode: "0644"
+      register: __cm_host_header_config
+
+    - name: Restart cloudera-scm-server to apply configuration
+      when: __cm_host_header_config.changed
+      ansible.builtin.systemd:
+        name: cloudera-scm-server
+        state: restarted
+
+- name: Configure Cloudera Manager
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags:
+    - cm_config
+  vars:
+    cm_api_host: "{{ hostvars[groups['single_node'] | first]['ansible_host'] }}"
+    cm_node: "{{ groups['single_node'] | first }}"
+  module_defaults:
+    group/cloudera.cluster.deployment: &cm_api
+      host: "{{ hostvars[groups['single_node'] | first]['ansible_host'] }}"
+      port: 7180
+      username: admin
+      password: "{{ cloudera_manager_admin_password }}"
+      verify_tls: false
+  tasks:
+    - name: Ensure Cloudera Manager server is ready
+      ansible.builtin.uri:
+        url: "http://{{ cm_api_host }}:7180"
+      register: __cm_available
+      until: __cm_available.status == 200
+      retries: 60
+      delay: 5
+
+    - name: Test default administrator password
+      ansible.builtin.uri:
+        url: "http://{{ cm_api_host }}:7180/api/version"
+        status_code:
+          - 200
+          - 401
+        url_username: admin
+        url_password: admin
+        force_basic_auth: true
+      register: __admin_default
+
+    - name: Set Cloudera Manager administrator password
+      when: __admin_default.status == 200
+      cloudera.cluster.cm_resource:
+        path: /users/admin
+        method: PUT
+        password: admin # Override module defaults
+        body:
+          password: "{{ cloudera_manager_admin_password }}"
+      no_log: true
+
+    - name: Install the Cloudera Manager server license
+      cloudera.cluster.cm_license:
+        license: "{{ lookup('env', 'CDP_LICENSE_FILE') }}"
+
+    - name: Configure parcel repositories
+      cloudera.cluster.cm_config:
+        parameters:
+          remote_parcel_repo_urls: "{{ single_node_parcel_repo_urls | join(',') }}"
+
+    - name: Wait for the Cloudera Manager agent to register the node
+      cloudera.cluster.host_info:
+        name: "{{ cm_node }}"
+      register: __cm_host
+      until: __cm_host.hosts | default([]) | length > 0
+      retries: 36
+      delay: 5
+
+    - name: Configure Cloudera Management service
+      cloudera.cluster.cm_service:
+        state: started
+        roles:
+          - type: SERVICEMONITOR
+            cluster_hostname: "{{ cm_node }}"
+          - type: HOSTMONITOR
+            cluster_hostname: "{{ cm_node }}"
+          - type: EVENTSERVER
+            cluster_hostname: "{{ cm_node }}"
+          - type: ALERTPUBLISHER
+            cluster_hostname: "{{ cm_node }}"
+
+- name: Provision single-node cluster core
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags:
+    - cluster
+    - parcels
+  module_defaults:
+    group/cloudera.cluster.deployment: *cm_api
+  tasks:
+    - name: Establish the cluster
+      cloudera.cluster.cluster:
+        name: "{{ single_node_cluster_name }}"
+        display_name: Single Node
+        type: BASE_CLUSTER
+        cluster_version: "{{ cloudera_runtime_release }}"
+      register: __cluster
+
+    - name: Establish core settings service (simple authentication)
+      cloudera.cluster.service:
+        cluster: "{{ single_node_cluster_name }}"
+        name: "{{ __cluster.cloudera_manager.tags['_cldr_cluster.core_settings.service_name'] }}"
+        type: CORE_SETTINGS
+        config:
+          hadoop_security_authorization: false
+          hadoop_security_authentication: simple
+
+    - name: Add the node to the cluster
+      cloudera.cluster.host:
+        name: "{{ groups['single_node'] | first }}"
+        cluster: "{{ single_node_cluster_name }}"
+
+    # An interrupted run can leave a parcel marked as activating on the cluster
+    # without it ever having been distributed to the node. CM cannot leave that
+    # stage on its own, and cloudera.cluster.parcel waits on it until it times
+    # out. Deactivate such parcels so the normal distribute/activate path runs.
+    - name: Read cluster parcel stages
+      ansible.builtin.uri:
+        url: "{{ __parcels_url }}"
+        url_username: admin
+        url_password: "{{ cloudera_manager_admin_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: __cluster_parcels
+      vars: &parcels_url
+        __parcels_url: "http://{{ hostvars[groups['single_node'] | first]['ansible_host'] }}:7180/api/v58/clusters/{{ single_node_cluster_name }}/parcels"
+
+    - name: Check which parcels are unpacked on the node
+      delegate_to: "{{ groups['single_node'] | first }}"
+      ansible.builtin.stat:
+        path: "/opt/cloudera/parcels/{{ __parcel.key }}-{{ __parcel.value }}"
+      loop: "{{ single_node_parcels | dict2items }}"
+      loop_control:
+        loop_var: __parcel
+        label: "{{ __parcel.key }}"
+      register: __parcel_dirs
+
+    - name: Deactivate parcels stuck in ACTIVATING without being on the node
+      vars:
+        <<: *parcels_url
+        __stuck: >-
+          {{ __cluster_parcels.json['items']
+             | selectattr('stage', 'equalto', 'ACTIVATING')
+             | selectattr('product', 'in', __parcel_dirs.results | rejectattr('stat.exists') | map(attribute='__parcel.key') | list)
+             | list }}
+      ansible.builtin.uri:
+        url: "{{ __parcels_url }}/products/{{ item.product }}/versions/{{ item.version }}/commands/deactivate"
+        method: POST
+        url_username: admin
+        url_password: "{{ cloudera_manager_admin_password }}"
+        force_basic_auth: true
+      loop: "{{ __stuck }}"
+      loop_control:
+        label: "{{ item.product }}"
+      register: __deactivated
+      changed_when: true
+
+    - name: Wait for deactivated parcels to settle
+      when: __deactivated.results | default([]) | length > 0
+      vars: *parcels_url
+      ansible.builtin.uri:
+        url: "{{ __parcels_url }}/products/{{ item.item.product }}/versions/{{ item.item.version }}"
+        url_username: admin
+        url_password: "{{ cloudera_manager_admin_password }}"
+        force_basic_auth: true
+        return_content: true
+      loop: "{{ __deactivated.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.product }}"
+      register: __settled
+      until: __settled.json.stage in ['DOWNLOADED', 'DISTRIBUTED']
+      retries: 40
+      delay: 15
+
+    - name: Activate parcels
+      cloudera.cluster.parcel:
+        cluster: "{{ single_node_cluster_name }}"
+        name: "{{ __parcel.key }}"
+        parcel_version: "{{ __parcel.value }}"
+        state: activated
+      loop: "{{ single_node_parcels | dict2items }}"
+      loop_control:
+        loop_var: __parcel
+        label: "{{ __parcel.value }}"
+
+- name: Repair parcel alternatives skipped during activation
+  hosts: single_node
+  gather_facts: false
+  become: true
+  tags:
+    - cluster
+    - parcels
+  tasks:
+    - name: Ensure the HDFS state directory exists
+      ansible.builtin.file:
+        path: /var/lib/hadoop-hdfs
+        state: directory
+        owner: hdfs
+        group: hadoop
+        mode: "0755"
+
+    - name: Install the Ozone filesystem alternative used by the MapReduce framework upload
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/update-alternatives
+          - --install
+          - /var/lib/hadoop-hdfs/ozone-filesystem-hadoop3.jar
+          - ozone-filesystem-hadoop3.jar
+          - /opt/cloudera/parcels/CDH/lib/hadoop-ozone/ozone-filesystem-hadoop3.jar
+          - "5"
+        creates: /var/lib/hadoop-hdfs/ozone-filesystem-hadoop3.jar
+
+- name: Add Kafka, Hive Metastore, Iceberg, and SQL client libraries to Flink
+  hosts: single_node
+  gather_facts: false
+  become: true
+  tags:
+    - cluster
+    - parcels
+    - flink_libs
+  vars:
+    __flink_home: /opt/cloudera/parcels/FLINK/lib/flink
+    __flink_lib: "{{ __flink_home }}/lib"
+    __flink_extra: /opt/cloudera/flink-extra-libs
+  tasks:
+    - name: Install the Flink extra libraries
+      when: single_node_enable_flink | bool
+      block:
+        - name: Resolve parcel-provided libraries
+          ansible.builtin.find:
+            paths: "/opt/cloudera/parcels/{{ __lib | dirname }}"
+            patterns: "{{ __lib | basename }}"
+          loop: "{{ single_node_flink_parcel_libs }}"
+          loop_control:
+            loop_var: __lib
+          register: __flink_libs
+
+        - name: Require exactly one jar per library
+          ansible.builtin.assert:
+            that: __match.matched == 1
+            fail_msg: "{{ __match.__lib }} matched {{ __match.matched }} files"
+            quiet: true
+          loop: "{{ __flink_libs.results }}"
+          loop_control:
+            loop_var: __match
+            label: "{{ __match.__lib }}"
+
+        - name: Link parcel-provided libraries into Flink lib/
+          ansible.builtin.file:
+            src: "{{ __jar }}"
+            dest: "{{ __flink_lib }}/{{ __jar | basename }}"
+            state: link
+          loop: "{{ __flink_libs.results | map(attribute='files') | flatten | map(attribute='path') | list }}"
+          loop_control:
+            loop_var: __jar
+
+        - name: Create the directory for downloaded Flink libraries
+          ansible.builtin.file:
+            path: "{{ __flink_extra }}"
+            state: directory
+            mode: "0755"
+
+        - name: Download the Kafka connector and SQL client
+          ansible.builtin.get_url:
+            url: "{{ __dl.url }}"
+            dest: "{{ __flink_extra }}/{{ __dl.url | basename }}"
+            checksum: "{{ __dl.checksum }}"
+            mode: "{{ (__dl.dir == 'bin') | ternary('0755', '0644') }}"
+          loop: "{{ single_node_flink_downloads }}"
+          loop_control:
+            loop_var: __dl
+            label: "{{ __dl.url | basename }}"
+
+        - name: Link downloaded jars into Flink lib/ and opt/
+          ansible.builtin.file:
+            src: "{{ __flink_extra }}/{{ __dl.url | basename }}"
+            dest: "{{ __flink_home }}/{{ __dl.dir }}/{{ __dl.url | basename }}"
+            state: link
+          loop: "{{ single_node_flink_downloads | rejectattr('dir', 'equalto', 'bin') | list }}"
+          loop_control:
+            loop_var: __dl
+            label: "{{ __dl.dir }}/{{ __dl.url | basename }}"
+
+        # Copied, not linked: the script loads config.sh from its own directory
+        - name: Install scripts into Flink bin/
+          ansible.builtin.copy:
+            src: "{{ __flink_extra }}/{{ __dl.url | basename }}"
+            dest: "{{ __flink_home }}/bin/{{ __dl.url | basename }}"
+            remote_src: true
+            mode: "0755"
+          loop: "{{ single_node_flink_downloads | selectattr('dir', 'equalto', 'bin') | list }}"
+          loop_control:
+            loop_var: __dl
+            label: "bin/{{ __dl.url | basename }}"
+
+- name: Provision single-node cluster services
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags:
+    - cluster
+    - services
+  vars:
+    dfs_data_dir_list: "/dfs/dn"
+    dfs_name_dir_list: "/dfs/nn"
+    fs_checkpoint_dir_list: "/dfs/snn"
+    yarn_nodemanager_local_dirs: "/yarn/nm"
+    kafka_zookeeper_chroot: "/kafka"
+    zookeeper_data_dir: "/var/lib/zookeeper"
+    zookeeper_data_log_dir: "/var/lib/zookeeper"
+    cluster_name: "{{ single_node_cluster_name }}"
+  module_defaults:
+    group/cloudera.cluster.deployment: *cm_api
+  handlers:
+    - name: Services updated
+      ansible.builtin.set_fact:
+        services_updated: true
+  tasks:
+    - name: Get reference to cluster
+      cloudera.cluster.cluster:
+        name: "{{ cluster_name }}"
+      register: __cluster
+
+    - name: Establish ZooKeeper service
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: zookeeper
+        type: ZOOKEEPER
+        role_config_groups:
+          - type: SERVER
+            config:
+              dataDir: "{{ zookeeper_data_dir }}"
+              dataLogDir: "{{ zookeeper_data_log_dir }}"
+      register: __zookeeper
+      notify: Services updated
+
+    - name: Establish HDFS service
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: hdfs
+        type: HDFS
+        config:
+          dfs_replication: 1
+          core_connector: "{{ __cluster.cloudera_manager.tags['_cldr_cluster.core_settings.service_name'] }}"
+        role_config_groups:
+          - type: DATANODE
+            config:
+              dfs_data_dir_list: "{{ dfs_data_dir_list | string }}"
+          - type: NAMENODE
+            config:
+              dfs_name_dir_list: "{{ dfs_name_dir_list | string }}"
+          - type: SECONDARYNAMENODE
+            config:
+              fs_checkpoint_dir_list: "{{ fs_checkpoint_dir_list | string }}"
+      register: __hdfs
+      notify: Services updated
+
+    - name: Establish YARN service
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: yarn
+        type: YARN
+        config:
+          hdfs_service: "{{ __hdfs.service.name }}"
+        role_config_groups:
+          - type: NODEMANAGER
+            config:
+              yarn_nodemanager_local_dirs: "{{ yarn_nodemanager_local_dirs | string }}"
+          - type: RESOURCEMANAGER
+            config:
+              # The RM does not retry its HDFS state store by default and fails if the NameNode is in safe mode at start
+              resourcemanager_config_safety_valve: |
+                <property><name>yarn.resourcemanager.fs.state-store.num-retries</name><value>120</value></property>
+                <property><name>yarn.resourcemanager.fs.state-store.retry-interval-ms</name><value>1000</value></property>
+          - type: JOBHISTORY
+            config:
+              # The JHS exits if it starts before the NameNode is ready, so have the agent retry and restart it
+              process_start_retries: 10
+              process_auto_restart: true
+          - type: GATEWAY
+            config:
+              mapred_submit_replication: 1
+      register: __yarn
+      notify: Services updated
+
+    - name: Establish Tez service
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: tez
+        type: TEZ
+        config:
+          yarn_service: "{{ __yarn.service.name }}"
+      register: __tez
+      notify: Services updated
+
+    - name: Establish HBase service
+      when: single_node_enable_hbase | bool
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: hbase
+        type: HBASE
+        config:
+          hdfs_service: "{{ __hdfs.service.name }}"
+          zookeeper_service: "{{ __zookeeper.service.name }}"
+      register: __hbase
+      notify: Services updated
+
+    - name: Establish Kafka service
+      when: single_node_enable_kafka | bool
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: kafka
+        type: KAFKA
+        config:
+          zookeeper_service: "{{ __zookeeper.service.name }}"
+          zookeeper.chroot: "{{ kafka_zookeeper_chroot }}"
+        role_config_groups:
+          - type: KAFKA_BROKER
+            config:
+              # A single broker cannot satisfy the default replication factor of 3 for internal topics
+              kafka.properties_role_safety_valve: |
+                offsets.topic.replication.factor=1
+                transaction.state.log.replication.factor=1
+                transaction.state.log.min.isr=1
+                default.replication.factor=1
+                min.insync.replicas=1
+      register: __kafka
+      notify: Services updated
+
+    - name: Establish Hive service credentials
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: hive
+        type: HIVE
+        config:
+          hive_metastore_database_password: "{{ hive_password }}"
+        skip_redacted: true
+
+    - name: Establish Hive service
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: hive
+        type: HIVE
+        config:
+          hive_metastore_database_host: "{{ groups['single_node'] | first }}"
+          hive_metastore_database_type: postgresql
+          hive_metastore_database_name: hive
+          hive_metastore_database_port: 5432
+          hdfs_service: "{{ __hdfs.service.name }}"
+          zookeeper_service: "{{ __zookeeper.service.name }}"
+          mapreduce_yarn_service: "{{ __yarn.service.name }}"
+          hbase_service: "{{ (single_node_enable_hbase | bool) | ternary('hbase', omit) }}"
+      register: __hive
+      notify: Services updated
+
+    - name: Establish Hive-on-Tez service
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: hive_on_tez
+        type: HIVE_ON_TEZ
+        config:
+          hdfs_service: "{{ __hdfs.service.name }}"
+          hms_connector: "{{ __hive.service.name }}"
+          tez_service: "{{ __tez.service.name }}"
+          mapreduce_yarn_service: "{{ __yarn.service.name }}"
+          zookeeper_service: "{{ __zookeeper.service.name }}"
+          hbase_service: "{{ (single_node_enable_hbase | bool) | ternary('hbase', omit) }}"
+      register: __hive_on_tez
+      notify: Services updated
+
+    - name: Establish Impala service
+      when: single_node_enable_impala | bool
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: impala
+        type: IMPALA
+        config:
+          hdfs_service: "{{ __hdfs.service.name }}"
+          hive_service: "{{ __hive.service.name }}"
+        role_config_groups:
+          - type: IMPALAD
+            config:
+              # Without a limit impalad claims 80% of host memory, which this shared node cannot spare
+              impalad_memory_limit: "{{ single_node_impalad_memory_limit_gb * 1024 * 1024 * 1024 }}"
+      vars:
+        single_node_impalad_memory_limit_gb: 8
+      register: __impala
+      notify: Services updated
+
+    - name: Establish Hue service
+      when: single_node_enable_hue | bool
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: hue
+        type: HUE
+        skip_redacted: true
+        config:
+          database_host: "{{ groups['single_node'] | first }}"
+          database_type: postgresql
+          database_name: hue
+          database_port: 5432
+          database_password: "{{ hue_password }}"
+          hdfs_service: "{{ __hdfs.service.name }}"
+          hive_service: "{{ __hive_on_tez.service.name }}"
+          hms_service: "{{ __hive.service.name }}"
+          impala_service: "{{ (single_node_enable_impala | bool) | ternary('impala', omit) }}"
+      register: __hue
+      notify: Services updated
+
+    - name: Establish Schema Registry service credentials
+      when: single_node_enable_schema_registry | bool
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: schemaregistry
+        type: SCHEMAREGISTRY
+        skip_redacted: true
+        config:
+          database_password: "{{ common_password }}"
+
+    - name: Establish Schema Registry service
+      when: single_node_enable_schema_registry | bool
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: schemaregistry
+        type: SCHEMAREGISTRY
+        config:
+          # Database and user created by cloudera.exe.prereq_schemaregistry_database
+          database_type: postgresql
+          database_host: "{{ groups['single_node'] | first }}"
+          database_port: 5432
+          database_name: registry
+          database_user: registry
+          hdfs_service: "{{ __hdfs.service.name }}"
+      register: __schemaregistry
+      notify: Services updated
+
+    - name: Establish Streams Messaging Manager service credentials
+      when:
+        - single_node_enable_smm | bool
+        - single_node_enable_kafka | bool
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: streams_messaging_manager
+        type: STREAMS_MESSAGING_MANAGER
+        skip_redacted: true
+        config:
+          smm_database_password: "{{ common_password }}"
+
+    - name: Establish Streams Messaging Manager service
+      when:
+        - single_node_enable_smm | bool
+        - single_node_enable_kafka | bool
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: streams_messaging_manager
+        type: STREAMS_MESSAGING_MANAGER
+        config:
+          # Database and user created by cloudera.exe.prereq_smm_database
+          smm_database_type: postgresql
+          smm_database_host: "{{ groups['single_node'] | first }}"
+          smm_database_port: 5432
+          smm_database_name: streamsmsgmgr
+          smm_database_user: streamsmsgmgr
+          kafka_service: kafka
+          schemaregistry_service: "{{ (single_node_enable_schema_registry | bool) | ternary('schemaregistry', omit) }}"
+        role_config_groups:
+          - type: STREAMS_MESSAGING_MANAGER_SERVER
+            config:
+              streams.messaging.manager.internal.topics.replication.factor: 1
+              SMM_HEAP_SIZE: 2048 # MB; CM minimum, the 6 GB default is too much for one shared node
+      register: __smm
+      notify: Services updated
+
+    - name: Establish Flink service
+      when: single_node_enable_flink | bool
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: flink
+        type: FLINK
+        config:
+          hdfs_service: "{{ __hdfs.service.name }}"
+          yarn_service: "{{ __yarn.service.name }}"
+          zookeeper_service: "{{ __zookeeper.service.name }}"
+      register: __flink
+      notify: Services updated
+
+    - name: Define the roles to place on the node
+      ansible.builtin.set_fact:
+        single_node_roles: "{{ core_roles + hbase_roles + kafka_roles + hue_roles + impala_roles + sr_roles + smm_roles + flink_roles }}"
+      vars:
+        core_roles:
+          - { service: zookeeper, type: SERVER }
+          - { service: hdfs, type: NAMENODE }
+          - { service: hdfs, type: SECONDARYNAMENODE }
+          - { service: hdfs, type: DATANODE }
+          - { service: hdfs, type: BALANCER }
+          - { service: hdfs, type: GATEWAY }
+          - { service: yarn, type: RESOURCEMANAGER }
+          - { service: yarn, type: NODEMANAGER }
+          - { service: yarn, type: JOBHISTORY }
+          - { service: yarn, type: GATEWAY }
+          - { service: tez, type: GATEWAY }
+          - { service: hive, type: HIVEMETASTORE }
+          - { service: hive, type: GATEWAY }
+          - { service: hive_on_tez, type: HIVESERVER2 }
+        hbase_roles: "{{ (single_node_enable_hbase | bool) | ternary([
+          {'service': 'hbase', 'type': 'MASTER'},
+          {'service': 'hbase', 'type': 'REGIONSERVER'},
+          {'service': 'hbase', 'type': 'GATEWAY'}], []) }}"
+        kafka_roles: "{{ (single_node_enable_kafka | bool) | ternary([
+          {'service': 'kafka', 'type': 'KAFKA_BROKER'},
+          {'service': 'kafka', 'type': 'KRAFT'},
+          {'service': 'kafka', 'type': 'GATEWAY'}], []) }}"
+        hue_roles: "{{ (single_node_enable_hue | bool) | ternary([
+          {'service': 'hue', 'type': 'HUE_SERVER'}], []) }}"
+        impala_roles: "{{ (single_node_enable_impala | bool) | ternary([
+          {'service': 'impala', 'type': 'STATESTORE'},
+          {'service': 'impala', 'type': 'CATALOGSERVER'},
+          {'service': 'impala', 'type': 'IMPALAD'}], []) }}"
+        sr_roles: "{{ (single_node_enable_schema_registry | bool) | ternary([
+          {'service': 'schemaregistry', 'type': 'SCHEMA_REGISTRY_SERVER'}], []) }}"
+        smm_roles: "{{ (single_node_enable_smm | bool and single_node_enable_kafka | bool) | ternary([
+          {'service': 'streams_messaging_manager', 'type': 'STREAMS_MESSAGING_MANAGER_SERVER'},
+          {'service': 'streams_messaging_manager', 'type': 'STREAMS_MESSAGING_MANAGER_UI'}], []) }}"
+        flink_roles: "{{ (single_node_enable_flink | bool) | ternary([
+          {'service': 'flink', 'type': 'FLINK_HISTORY_SERVER'},
+          {'service': 'flink', 'type': 'GATEWAY'}], []) }}"
+
+- name: Assign all roles to the node
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags:
+    - cluster
+    - roles
+  module_defaults:
+    group/cloudera.cluster.deployment: *cm_api
+  vars:
+    __cm_url: "http://{{ hostvars[groups['single_node'] | first]['ansible_host'] }}:7180/api/v58"
+    __cluster_url: "{{ __cm_url }}/clusters/{{ single_node_cluster_name }}"
+  tasks:
+    # Roles are created one by one through the CM API instead of with a host
+    # template: cloudera.cluster.host with host_template crashes ("Missing the
+    # required parameter `cluster_name` when calling `read_role`") because the
+    # node also runs Cloudera Management Service roles, and a host template can
+    # only be applied once. Creating only the missing roles keeps re-runs safe
+    # and lets a re-run add the roles of a newly enabled service.
+    - name: Look up the node in Cloudera Manager
+      cloudera.cluster.host_info:
+        name: "{{ groups['single_node'] | first }}"
+      register: __node
+
+    - name: Read existing roles of each service
+      ansible.builtin.uri:
+        url: "{{ __cluster_url }}/services/{{ item }}/roles"
+        url_username: admin
+        url_password: "{{ cloudera_manager_admin_password }}"
+        force_basic_auth: true
+        return_content: true
+      loop: "{{ hostvars['localhost']['single_node_roles'] | map(attribute='service') | unique | list }}"
+      register: __existing_roles
+
+    - name: Create the missing roles on the node
+      vars:
+        __existing: "{{ __existing_roles.results | selectattr('item', 'equalto', item.service) | map(attribute='json.items') | first }}"
+      when: >-
+        __existing | selectattr('type', 'equalto', item.type)
+        | selectattr('hostRef.hostId', 'equalto', __node.hosts[0].host_id)
+        | list | length == 0
+      ansible.builtin.uri:
+        url: "{{ __cluster_url }}/services/{{ item.service }}/roles"
+        method: POST
+        url_username: admin
+        url_password: "{{ cloudera_manager_admin_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          items:
+            - type: "{{ item.type }}"
+              hostRef:
+                hostId: "{{ __node.hosts[0].host_id }}"
+      loop: "{{ hostvars['localhost']['single_node_roles'] }}"
+      loop_control:
+        label: "{{ item.service }}/{{ item.type }}"
+      changed_when: true
+      notify: Roles added
+
+
+    - name: Get NameNode role reference
+      when: single_node_enable_hue | bool
+      cloudera.cluster.role_info:
+        cluster: "{{ single_node_cluster_name }}"
+        service: hdfs
+        type: NAMENODE
+      register: __namenode_roles
+
+    - name: Point Hue at the NameNode for WebHDFS
+      when:
+        - single_node_enable_hue | bool
+        - __namenode_roles.roles | length > 0
+      cloudera.cluster.service:
+        cluster: "{{ single_node_cluster_name }}"
+        name: hue
+        type: HUE
+        config:
+          hue_webhdfs: "{{ __namenode_roles.roles[0].name }}"
+
+  handlers:
+    - name: Roles added
+      ansible.builtin.set_fact:
+        services_updated: true
+
+- name: Start the single-node cluster
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags:
+    - cluster
+    - state
+  vars:
+    cm_api_host: "{{ hostvars[groups['single_node'] | first]['ansible_host'] }}"
+    single_node_service_order:
+      - zookeeper
+      - hdfs
+      - yarn
+      - kafka
+      - schemaregistry
+      - hive
+      - hive_on_tez
+      - impala
+      - hue
+      - streams_messaging_manager
+      - flink
+  module_defaults:
+    group/cloudera.cluster.deployment: *cm_api
+  tasks:
+    - name: Ensure the cluster is started
+      cloudera.cluster.cluster:
+        name: "{{ single_node_cluster_name }}"
+        state: "{{ services_updated | default(False) | ternary('restarted', 'started') }}"
+        force: true # Force first run
+
+    # The cluster module treats a partly running cluster as started, so services
+    # left stopped (for example after an interrupted First Run) are initialized
+    # and started one by one, in dependency order.
+    - name: Read service states
+      ansible.builtin.uri:
+        url: "{{ __cm_api_url }}/clusters/{{ single_node_cluster_name }}/services"
+        url_username: admin
+        url_password: "{{ cloudera_manager_admin_password }}"
+        force_basic_auth: true
+      register: __service_states
+      vars: &cm_api_url
+        __cm_api_url: "http://{{ cm_api_host }}:7180/api/v58"
+
+    - name: Initialize and start stopped services
+      ansible.builtin.include_tasks: tasks/single-node-service-first-run.yml
+      vars:
+        <<: *cm_api_url
+        __stopped: "{{ __service_states.json['items'] | selectattr('serviceState', 'equalto', 'STOPPED') | map(attribute='name') | list }}"
+      loop: "{{ single_node_service_order | select('in', __stopped) | list }}"
+      loop_control:
+        loop_var: __service
+
+    - name: Reset cluster status variable
+      when: services_updated is defined
+      ansible.builtin.set_fact:
+        services_updated: false
+
+    - name: Query CMS status
+      cloudera.cluster.cm_service_info:
+      register: __cms
+
+    - name: Refresh CMS configuration
+      when: __cms.service.config_staleness_status == "STALE"
+      cloudera.cluster.cm_service:
+        state: restarted
+
+    - name: Show endpoints
+      vars:
+        node_fqdn: "{{ groups['single_node'] | first }}"
+        node_ip: "{{ hostvars[groups['single_node'] | first]['ansible_host'] }}"
+      ansible.builtin.debug:
+        msg:
+          - "Cloudera Manager: http://{{ node_ip }}:7180  (admin / your common_password)"
+          - "NameNode UI:      http://{{ node_ip }}:9870"
+          - "YARN UI:          http://{{ node_ip }}:8088"
+          - "{{ (single_node_enable_hue | bool) | ternary('Hue:              http://' ~ node_ip ~ ':8888', 'Hue:              disabled') }}"
+          - "{{ (single_node_enable_impala | bool) | ternary('Impala daemon:    http://' ~ node_ip ~ ':25000  (JDBC/HS2 port 21050)', 'Impala:           disabled') }}"
+          - "{{ (single_node_enable_smm | bool) | ternary('SMM UI:           http://' ~ node_ip ~ ':9991', 'SMM:              disabled') }}"
+          - "{{ (single_node_enable_schema_registry | bool) | ternary('Schema Registry:  http://' ~ node_ip ~ ':7788', 'Schema Registry:  disabled') }}"
+          - "{{ (single_node_enable_flink | bool) | ternary('Flink History:    http://' ~ node_ip ~ ':18211  (SQL client: flink-sql-client on the node)', 'Flink:            disabled') }}"
+          - "{{ (single_node_enable_kafka | bool) | ternary('Kafka bootstrap:  ' ~ node_fqdn ~ ':9092', 'Kafka:            disabled') }}"
+          - "SSH:              ssh -F {{ name_prefix }}-ssh.config node"
+          - "Service UIs link to {{ node_fqdn }}; add '{{ node_ip }} {{ node_fqdn }}' to your local /etc/hosts to follow them."

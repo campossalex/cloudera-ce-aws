@@ -1,0 +1,45 @@
+# Copyright 2026 Cloudera, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Run the First Run command of one stopped service and wait for it.
+# Expects: __service (name), __cm_api_url, cloudera_manager_admin_password
+
+---
+
+- name: "Run First Run for {{ __service }}"
+  ansible.builtin.uri:
+    url: "{{ __cm_api_url }}/clusters/{{ single_node_cluster_name }}/services/{{ __service }}/commands/firstRun"
+    method: POST
+    url_username: admin
+    url_password: "{{ cloudera_manager_admin_password }}"
+    force_basic_auth: true
+  register: __first_run
+  changed_when: true
+
+- name: "Wait for First Run of {{ __service }}"
+  ansible.builtin.uri:
+    url: "{{ __cm_api_url }}/commands/{{ __first_run.json.id }}"
+    url_username: admin
+    url_password: "{{ cloudera_manager_admin_password }}"
+    force_basic_auth: true
+  register: __first_run_status
+  until: not __first_run_status.json.active
+  retries: 120
+  delay: 10
+
+- name: "Check First Run of {{ __service }}"
+  ansible.builtin.assert:
+    that: __first_run_status.json.success
+    fail_msg: "First Run of {{ __service }} failed: {{ __first_run_status.json.resultMessage | default('') }} (command {{ __first_run.json.id }})"
+    quiet: true

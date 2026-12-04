@@ -1,0 +1,82 @@
+---
+# Copyright 2026 Cloudera, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+# Single-node, non-secured deployment (testing only)
+#
+# Provisions one public EC2 instance with Terraform (tf_single_node_aws).
+# Run with the single-node inventory:
+#   ansible-navigator run playbooks/single-node-infrastructure.yml -i inventory-single-node.yml -e @config.yml
+
+- name: Provision single-node AWS infrastructure
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: infra
+  vars:
+    tf_inventory: "{{ playbook_dir }}/../tf_single_node_aws"
+  pre_tasks:
+    - name: Verify AWS credentials are valid
+      amazon.aws.aws_caller_info:
+      register: __aws_caller_info
+      ignore_errors: true
+
+    - name: Fail if AWS credentials are expired or not configured
+      ansible.builtin.fail:
+        msg: |
+          AWS credentials are expired or not configured!
+
+          Please refresh your credentials, for example:
+
+          1. aws sso login --profile YOUR_AWS_PROFILE
+          2. eval $(aws configure export-credentials --format env --profile YOUR_AWS_PROFILE)
+
+          Then run this playbook again.
+      when: __aws_caller_info.failed | default(false)
+
+    - name: Validate name_prefix is a valid FQDN label (RFC 952 / RFC 1123)
+      ansible.builtin.assert:
+        that:
+          - name_prefix is regex('^[a-z][a-z0-9-]{2,5}[a-z0-9]$')
+        fail_msg: |
+          Invalid name_prefix: '{{ name_prefix }}'
+          Use 4-7 lowercase letters, digits, or hyphens, starting with a letter
+          and not ending with a hyphen (e.g. 'cld-one').
+
+  tasks:
+    - name: Set Terraform variables
+      ansible.builtin.template:
+        dest: "{{ tf_inventory }}/terraform.tfvars"
+        src: "tf_single_node_aws.tfvars.j2"
+        mode: "0644"
+
+    - name: Provision the infrastructure
+      cloud.terraform.terraform:
+        project_path: "{{ tf_inventory }}/"
+        state: "present"
+        force_init: true
+        provider_upgrade: true
+
+    - name: Refresh the Ansible inventory from the infrastructure
+      ansible.builtin.meta: refresh_inventory
+
+- name: Ensure single node readiness
+  hosts: single_node
+  gather_facts: false
+  tags: infra
+  tasks:
+    - name: Check if host is ready
+      ansible.builtin.wait_for_connection:
+        timeout: 300
