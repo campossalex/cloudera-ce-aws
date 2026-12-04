@@ -25,6 +25,11 @@ infra_region: "{{ mandatory }}" # AWS region (e.g. us-east-2, eu-west-1)
 common_password: "{{ mandatory }}" # Min 8 chars, must include 1 number. Can be replaced with explicit per-service passwords
 owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 
+# Cloudera license file (the .txt, not the .zip). Leave unset to use the
+# CDP_LICENSE_FILE environment variable instead. To keep the license in the
+# project folder (cloudera_license*.txt is git-ignored):
+# cloudera_license_file: "{{ playbook_dir | dirname }}/cloudera_license.txt"
+
 ###
 #
 # The parameters below are defined in the group_vars/all.yml file.

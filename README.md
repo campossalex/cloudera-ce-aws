@@ -26,8 +26,16 @@ Ansible + Terraform automation for deploying Cloudera Private Cloud on AWS. Cons
 
 ## Quick Start
 
+You need only **Docker** and the **AWS CLI** on your machine. Ansible, Terraform, and the collections run inside the project's container image, through `start.sh`:
+
 ```bash
-cp config-template.yml config.yml    # Set name_prefix, infra_region, common_password, owner
+./start.sh check                     # Checks Docker, AWS credentials, config.yml, and the license; creates config.yml if missing
+./start.sh run playbooks/infrastructure.yml playbooks/services.yml playbooks/cms.yml playbooks/ozone-cluster.yml
+```
+
+Run `./start.sh help` for all commands. If you already use `ansible-navigator`, the equivalent is:
+
+```bash
 ansible-navigator run playbooks/infrastructure.yml playbooks/services.yml playbooks/cms.yml playbooks/ozone-cluster.yml -e @config.yml
 ```
 
@@ -37,28 +45,30 @@ For quick, **non-secured** testing, deploy everything on one EC2 instance: Cloud
 
 **1. Prerequisites**
 
-- AWS credentials for the target account (`aws sts get-caller-identity` should work)
-- A Cloudera license file, exported as `CDP_LICENSE_FILE`:
+- **Docker**, running (Docker Desktop, OrbStack, or Colima on macOS): `brew install --cask docker`
+- **AWS CLI v2**, logged in to the target account (`aws configure`, or `aws sso login`; set `AWS_PROFILE` for a named profile): `brew install awscli`
+- A **Cloudera license file** (the `.txt`, not the `.zip`). Keep it in the project folder (`cloudera_license*.txt` is git-ignored) or anywhere else, and point to it in step 2.
 
-  ```bash
-  export CDP_LICENSE_FILE=/path/to/cloudera_license.txt
-  ```
+No Python, Ansible, or Terraform install is needed. To check everything at once:
 
-- Ansible Navigator and Docker, as for the main deployment (see [Getting Started](docs/getting-started/))
+```bash
+./start.sh check
+```
 
 **2. Configure**
 
 ```bash
-cp config-template.yml config.yml
+cp config-template.yml config.yml    # or just run ./start.sh check, which creates it
 ```
 
-Set the mandatory values in `config.yml` (`name_prefix`, `infra_region`, `common_password`, `owner_email`). Optionally, uncomment the `single_node_*` settings to change the instance size or turn services off. For example:
+Set the mandatory values in `config.yml` (`name_prefix`, `infra_region`, `common_password`, `owner_email`) and, unless you exported `CDP_LICENSE_FILE`, the license path in `cloudera_license_file`. Optionally, uncomment the `single_node_*` settings to change the instance size or turn services off. For example:
 
 ```yaml
 name_prefix: "acsnode"
 infra_region: "eu-central-1"
 common_password: "<at least 8 chars, 1 digit>"
 owner_email: "you@example.com"
+cloudera_license_file: "{{ playbook_dir | dirname }}/cloudera_license.txt"  # license kept in the project folder
 # single_node_instance_type: "r5a.4xlarge"
 # single_node_enable_impala: false
 ```
@@ -66,22 +76,24 @@ owner_email: "you@example.com"
 **3. Deploy** (about 45 minutes, mostly the parcel download)
 
 ```bash
-ansible-navigator run playbooks/single-node-infrastructure.yml playbooks/single-node-cluster.yml -i inventory-single-node.yml -e @config.yml
+./start.sh deploy
 ```
 
-The `-i inventory-single-node.yml` flag is required: it reads the single-node Terraform state instead of the multi-node one. The run ends by printing the endpoints. Cloudera Manager is at `http://<public-ip>:7180` (user `admin`, password `common_password`), and the services are started and ready to use. The playbook is safe to rerun if a step fails.
+`start.sh` checks the prerequisites first, then runs the infrastructure and cluster playbooks in the container. Output is also saved to `logs/`. The run ends by printing the endpoints. Cloudera Manager is at `http://<public-ip>:7180` (user `admin`, password `common_password`), and the services are started and ready to use. The playbook is safe to rerun if a step fails. To rerun only part of it, pass Ansible options, for example `./start.sh cluster --tags flink_libs`.
 
 **4. Connect**
 
 ```bash
-ssh -F <name_prefix>-ssh.config node
+./start.sh ssh        # same as: ssh -F <name_prefix>-ssh.config node
 ```
 
 **5. Tear down** when you are done, to stop AWS charges:
 
 ```bash
-ansible-navigator run playbooks/single-node-teardown.yml -i inventory-single-node.yml -e @config.yml
+./start.sh teardown   # asks you to type the name_prefix to confirm
 ```
+
+With `ansible-navigator` instead, add `-i inventory-single-node.yml -e @config.yml` to `ansible-navigator run` with the same playbooks (`single-node-infrastructure.yml` and `single-node-cluster.yml` to deploy, `single-node-teardown.yml` to tear down).
 
 See [Single-Node Cluster](docs/deployment/single-node.md) for the endpoint list, the Flink libraries (Kafka, Hive Metastore, Iceberg, SQL client), and all configuration options.
 

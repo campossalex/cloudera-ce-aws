@@ -48,7 +48,7 @@
   tags:
     - cm_repo
   vars:
-    cm_license_path: "{{ lookup('env', 'CDP_LICENSE_FILE')}}"
+    cm_license_path: "{{ cloudera_license_file }}"
     cloudera_manager_repo_username: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).uuid }}"
     cloudera_manager_repo_password: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).password }}"
   roles:
@@ -208,7 +208,7 @@
   tasks:
     - name: Install the Cloudera Manager server license
       cloudera.cluster.cm_license:
-        license: "{{ lookup('env', 'CDP_LICENSE_FILE') }}"
+        license: "{{ cloudera_license_file }}"
 
 - name: Install the Cloudera Manager agents on the cluster hosts
   hosts: cluster

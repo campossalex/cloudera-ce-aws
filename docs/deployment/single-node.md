@@ -39,13 +39,20 @@ It uses its own Terraform project (`tf_single_node_aws/`) and inventory (`invent
 
 ## Deploy
 
-Prerequisites are the same as the main deployment (AWS credentials, `CDP_LICENSE_FILE`, and a `config.yml` with the mandatory values). See [Getting Started](../getting-started/README.md).
+Prerequisites are the same as the main deployment (AWS credentials, the license path in `cloudera_license_file` or `CDP_LICENSE_FILE`, and a `config.yml` with the mandatory values). See [Getting Started](../getting-started/README.md).
+
+```bash
+./start.sh check    # Docker, AWS credentials, config.yml, license
+./start.sh deploy
+```
+
+With `ansible-navigator` instead:
 
 ```bash
 ansible-navigator run playbooks/single-node-infrastructure.yml playbooks/single-node-cluster.yml -i inventory-single-node.yml -e @config.yml
 ```
 
-The `-i inventory-single-node.yml` flag is required: it points Ansible at the single-node Terraform state instead of the default `tf_cluster_aws`.
+The `-i inventory-single-node.yml` flag (added by `start.sh` automatically) points Ansible at the single-node Terraform state instead of the default `tf_cluster_aws`.
 
 At the end, the playbook prints the endpoints:
 
@@ -118,7 +125,7 @@ Disabling a service after it has been deployed does not remove it from the clust
 
 ## Rerunning
 
-The playbook can be rerun safely. It repairs two states that an interrupted run can leave behind:
+The playbook can be rerun safely, in whole (`./start.sh deploy` or `./start.sh cluster`) or in part (for example `./start.sh cluster --tags flink_libs`). It repairs two states that an interrupted run can leave behind:
 
 - A parcel stuck in `ACTIVATING` without being distributed is deactivated, so the normal distribute and activate path runs again.
 - Services left stopped after a partial First Run are initialized and started one by one, in dependency order.
@@ -126,11 +133,12 @@ The playbook can be rerun safely. It repairs two states that an interrupted run 
 ## SSH
 
 ```bash
-ssh -F <name_prefix>-ssh.config node
+./start.sh ssh      # or: ssh -F <name_prefix>-ssh.config node
 ```
 
 ## Tear Down
 
 ```bash
-ansible-navigator run playbooks/single-node-teardown.yml -i inventory-single-node.yml -e @config.yml
+./start.sh teardown
+# or: ansible-navigator run playbooks/single-node-teardown.yml -i inventory-single-node.yml -e @config.yml
 ```
