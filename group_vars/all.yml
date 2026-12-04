@@ -86,8 +86,9 @@ single_node_flink_parcel_version: "1.20.5-csa1.18.2.0-85462441"
 single_node_flink_parcel_repo_url: "https://archive.cloudera.com/p/csa/{{ single_node_csa_release }}/parcels/"
 single_node_flink_csd_url: "https://archive.cloudera.com/p/csa/{{ single_node_csa_release }}/csd/FLINK-{{ single_node_flink_parcel_version }}.jar"
 
-# Extra libraries placed in Flink's lib/ so jobs and the SQL client can use
+# Extra libraries copied into Flink's lib/ so jobs and the SQL client can use
 # Kafka, the Hive Metastore (Hive catalog), and Iceberg without bundling them.
+# Copies, not symlinks: the Flink CSD deletes every symlink in lib/ when a Flink role starts.
 # Paths are globs relative to /opt/cloudera/parcels; each must match exactly one jar.
 single_node_flink_parcel_libs:
   - FLINK/lib/flink/opt/cloudera/iceberg/iceberg-flink-runtime-1.20-*.jar # Iceberg

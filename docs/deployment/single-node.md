@@ -85,7 +85,7 @@ Flink runs on YARN from the Cloudera Streaming Analytics (CSA) parcel, whose ver
 | SQL client and SQL gateway `1.20.5-csa<release>` | Cloudera Maven repository |
 | `sql-client.sh` | Apache Flink `release-1.20.5` |
 
-Downloads are checked against pinned checksums and kept in `/opt/cloudera/flink-extra-libs`. Parcel jars are linked by glob from `single_node_flink_parcel_libs`. Rerun the libraries step alone with `--tags flink_libs`.
+Downloads are checked against pinned checksums and kept in `/opt/cloudera/flink-extra-libs`. Parcel jars are found by glob from `single_node_flink_parcel_libs`. Everything that goes into `lib/` is **copied, not linked**: whenever a Flink role starts (the History Server, at cluster start), the Flink CSD's `set-dependencies.sh` deletes every symlink in `lib/`, so linked jars disappear right after the deployment. The SQL client and gateway in `opt/` stay linked; `opt/` is not cleaned. Rerun the libraries step alone with `--tags flink_libs`, for example on a cluster deployed before this change, or after a Flink parcel upgrade (the new parcel has a fresh `lib/`).
 
 To check that Kafka, the Hive Metastore, and Iceberg work end to end, run the SQL client on the node as the `flink` user (`sudo -u flink flink-sql-client`):
 

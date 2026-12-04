@@ -504,11 +504,15 @@
             loop_var: __match
             label: "{{ __match.__lib }}"
 
-        - name: Link parcel-provided libraries into Flink lib/
-          ansible.builtin.file:
+        # Copied, not linked: every Flink role start runs the CSD's set-dependencies.sh,
+        # which deletes all symlinks in lib/ (CSA 1.18.2), so linked jars vanish as soon as
+        # the History Server starts. opt/ and bin/ are left alone.
+        - name: Copy parcel-provided libraries into Flink lib/
+          ansible.builtin.copy:
             src: "{{ __jar }}"
             dest: "{{ __flink_lib }}/{{ __jar | basename }}"
-            state: link
+            remote_src: true
+            mode: "0644"
           loop: "{{ __flink_libs.results | map(attribute='files') | flatten | map(attribute='path') | list }}"
           loop_control:
             loop_var: __jar
@@ -530,12 +534,23 @@
             loop_var: __dl
             label: "{{ __dl.url | basename }}"
 
-        - name: Link downloaded jars into Flink lib/ and opt/
+        - name: Copy downloaded jars into Flink lib/
+          ansible.builtin.copy:
+            src: "{{ __flink_extra }}/{{ __dl.url | basename }}"
+            dest: "{{ __flink_lib }}/{{ __dl.url | basename }}"
+            remote_src: true
+            mode: "0644"
+          loop: "{{ single_node_flink_downloads | selectattr('dir', 'equalto', 'lib') | list }}"
+          loop_control:
+            loop_var: __dl
+            label: "lib/{{ __dl.url | basename }}"
+
+        - name: Link downloaded jars into Flink opt/
           ansible.builtin.file:
             src: "{{ __flink_extra }}/{{ __dl.url | basename }}"
             dest: "{{ __flink_home }}/{{ __dl.dir }}/{{ __dl.url | basename }}"
             state: link
-          loop: "{{ single_node_flink_downloads | rejectattr('dir', 'equalto', 'bin') | list }}"
+          loop: "{{ single_node_flink_downloads | selectattr('dir', 'equalto', 'opt') | list }}"
           loop_control:
             loop_var: __dl
             label: "{{ __dl.dir }}/{{ __dl.url | basename }}"
