@@ -29,7 +29,8 @@ A lightweight alternative to the 10-node deployment: **one EC2 instance** runs P
     - Hive Metastore and HiveServer2 (Hive on Tez)
     - Kafka (KRaft, internal topics at replication factor 1), Schema Registry, and Streams Messaging Manager (SMM)
     - HBase (Master, RegionServer, and REST server)
-    - Impala, Hue (Data Explorer), and Flink (Cloudera Streaming Analytics, without SQL Stream Builder)
+    - Impala, Hue (Data Explorer), and Flink (Cloudera Streaming Analytics, without SQL Stream Builder), with the Apache Fluss connector
+    - Optionally, an Apache Fluss server (coordinator and tablet server), off by default
 
 Every service that needs a database (Cloudera Manager, Hive Metastore, Hue, Schema Registry, SMM) uses the same local PostgreSQL instance, without TLS. Hue's PostgreSQL driver (`psycopg2`) is built from source for Hue's Python 3.11, as Cloudera's documentation requires.
 
@@ -69,6 +70,7 @@ At the end, the playbook prints the endpoints:
 | HBase Master | `http://<public-ip>:16010` |
 | HBase REST server | `http://<public-ip>:20550` (info UI: port 8085) |
 | Kafka bootstrap | `<fqdn>:9092` |
+| Fluss bootstrap (when the server is enabled) | `<fqdn>:9123` |
 
 Links inside the UIs use the node's internal FQDN (`<name_prefix>-node-01.cldr.arpa`). To follow them, add `<public-ip> <fqdn>` to your local `/etc/hosts`.
 
@@ -84,6 +86,7 @@ Flink runs on YARN from the Cloudera Streaming Analytics (CSA) parcel, whose ver
 | Kafka SQL connector `3.4-csa<release>` | Cloudera Maven repository |
 | SQL client and SQL gateway `1.20.5-csa<release>` | Cloudera Maven repository |
 | `sql-client.sh` | Apache Flink `release-1.20.5` |
+| Fluss Flink connector, HDFS filesystem, and Iceberg lake jars (`lib/`), tiering service jar (`opt/`) | Maven Central (`org.apache.fluss`), when `single_node_enable_fluss` is true |
 
 Downloads are checked against pinned checksums and kept in `/opt/cloudera/flink-extra-libs`. Parcel jars are found by glob from `single_node_flink_parcel_libs`. Everything that goes into `lib/` is **copied, not linked**: whenever a Flink role starts (the History Server, at cluster start), the Flink CSD's `set-dependencies.sh` deletes every symlink in `lib/`, so linked jars disappear right after the deployment. The SQL client and gateway in `opt/` stay linked; `opt/` is not cleaned. Rerun the libraries step alone with `--tags flink_libs`, for example on a cluster deployed before this change, or after a Flink parcel upgrade (the new parcel has a fresh `lib/`).
 
@@ -104,6 +107,46 @@ INSERT INTO ice.demo.events SELECT * FROM kafka_src;
 
 Iceberg tables written this way are registered in the Hive Metastore, so Impala and Hive can query them.
 
+Flink Agents and Flink SQL model inference (`CREATE MODEL` / `ML_PREDICT`) are not included. Model inference in SQL needs Flink 2.1 or later, and CSA ships Flink 1.20.
+
+## Fluss
+
+[Apache Fluss](https://fluss.apache.org/) 1.0 is streaming storage for real-time analytics, with log and primary-key tables that can tier into Iceberg. The recipe has two parts:
+
+- **Libraries** (`single_node_enable_fluss`, on by default): the Fluss Flink connector, its HDFS filesystem, and the Iceberg lake jar go into Flink's `lib/`, and the tiering service jar goes into `opt/`. The CSA parcel's Iceberg runtime is 1.10.1, the version Fluss 1.0 is built against.
+- **Server** (`single_node_enable_fluss_server`, off by default): a Fluss coordinator (port 9123) and tablet server (port 9124) run on the node as the `fluss-coordinator` and `fluss-tablet` systemd services. They use the cluster's ZooKeeper (under `/fluss`) and keep remote data in HDFS (`/fluss/remote`). With `single_node_fluss_datalake_enabled`, Iceberg tiering through the Hive Metastore is configured, and the tiering service runs on YARN as the `fluss-tiering-service` application.
+
+To deploy the server, set it in `config.yml` and rerun the cluster playbook:
+
+```yaml
+single_node_enable_fluss_server: true
+single_node_fluss_server_config:        # optional extra server.yaml keys
+  log.segment.file-size: 512mb
+```
+
+```bash
+./start.sh cluster --tags fluss         # or the whole cluster step: ./start.sh cluster
+```
+
+Each server's configuration is in `/etc/fluss/<coordinator|tablet>/server.yaml`, and logs are in `/var/log/fluss`. Leave the server off and use the connector to point Flink at a Fluss cluster elsewhere instead.
+
+Example in the Flink SQL client (`sudo -u flink flink-sql-client`):
+
+```sql
+CREATE CATALOG fluss WITH ('type'='fluss', 'bootstrap.servers'='<fqdn>:9123');
+USE CATALOG fluss;
+CREATE TABLE orders (
+  id BIGINT PRIMARY KEY NOT ENFORCED,
+  item STRING,
+  amount DOUBLE
+) WITH ('table.datalake.enabled'='true', 'table.datalake.freshness'='30s');
+INSERT INTO orders VALUES (1, 'book', 12.5), (2, 'pen', 1.2);
+SET 'execution.runtime-mode'='batch';
+SELECT * FROM orders;
+```
+
+Once the tiering service has caught up (within `table.datalake.freshness`), the table is in the Hive Metastore as `fluss.orders`, so Impala and Hive can query it. Run `INVALIDATE METADATA fluss.orders` in Impala first.
+
 ## Configuration
 
 Override these in `config.yml`:
@@ -120,6 +163,16 @@ Override these in `config.yml`:
 | `single_node_enable_impala` | `true` | Deploy Impala StateStore, Catalog Server, and daemon |
 | `single_node_enable_flink` | `true` | Deploy the CSA parcel, Flink History Server, and Flink gateway |
 | `single_node_csa_release` | `1.18.2.0` | CSA release for the Flink parcel, CSD, connectors, and SQL client |
+| `single_node_enable_fluss` | `true` | Add the Fluss connector and Iceberg tiering jars to Flink |
+| `single_node_fluss_version` | `1.0.0` | Fluss release (the jar checksums in `group_vars/all.yml` must match) |
+| `single_node_enable_fluss_server` | `false` | Run a Fluss coordinator and tablet server on the node |
+| `single_node_fluss_coordinator_port` / `single_node_fluss_tablet_port` | `9123` / `9124` | Fluss server ports |
+| `single_node_fluss_data_dir` | `/var/lib/fluss/data` | Tablet server local data |
+| `single_node_fluss_remote_data_dir` | `/fluss/remote` | Remote (HDFS) data |
+| `single_node_fluss_datalake_enabled` | `true` | Tier tables to Iceberg through the Hive Metastore |
+| `single_node_fluss_iceberg_warehouse` | `/warehouse/tablespace/external/hive` | Iceberg warehouse in HDFS |
+| `single_node_fluss_start_tiering` | `true` | Submit the tiering service job to YARN |
+| `single_node_fluss_server_config` | `{}` | Extra `server.yaml` keys, applied last |
 
 The Flink parcel and CSD come from the Cloudera paywall archive (`archive.cloudera.com/p/`), like the CDH parcel.
 

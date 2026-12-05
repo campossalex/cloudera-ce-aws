@@ -79,7 +79,7 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 #
 # single_node_instance_type: "r5a.2xlarge"     # 8 vCPU / 64 GB; use r5a.4xlarge for heavier tests
 # single_node_root_volume_size: 500             # GB
-# single_node_enable_hbase: true             # HBase Master, RegionServer, and REST server
+# single_node_enable_hbase: true               # HBase Master, RegionServer, and REST server
 # single_node_enable_kafka: true
 # single_node_enable_schema_registry: true
 # single_node_enable_smm: true                  # requires Kafka
@@ -87,6 +87,20 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 # single_node_enable_impala: true
 # single_node_enable_flink: true
 # single_node_csa_release: "1.18.2.0"           # Flink (CSA) parcel, CSD, connectors, and SQL client
+#
+### Apache Fluss (single-node only; see docs/deployment/single-node.md#fluss)
+#
+# single_node_enable_fluss: true                # Fluss connector and Iceberg tiering jars in Flink
+# single_node_fluss_version: "1.0.0"            # change the checksums in group_vars/all.yml with it
+# single_node_enable_fluss_server: false        # run a Fluss coordinator and tablet server on the node
+# single_node_fluss_coordinator_port: 9123      # bootstrap servers port
+# single_node_fluss_tablet_port: 9124
+# single_node_fluss_data_dir: /var/lib/fluss/data
+# single_node_fluss_remote_data_dir: /fluss/remote                      # HDFS
+# single_node_fluss_datalake_enabled: true      # tier tables to Iceberg through the Hive Metastore
+# single_node_fluss_iceberg_warehouse: /warehouse/tablespace/external/hive  # HDFS
+# single_node_fluss_start_tiering: true         # submit the tiering service job to YARN
+# single_node_fluss_server_config: {}           # extra server.yaml keys, e.g. {"log.segment.file-size": "512mb"}
 
 ### Foundational credentials
 #
