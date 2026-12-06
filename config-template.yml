@@ -90,9 +90,10 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 #
 ### Apache Fluss (single-node only; see docs/deployment/single-node.md#fluss)
 #
-# single_node_enable_fluss: true                # Fluss connector and Iceberg tiering jars in Flink
-# single_node_fluss_version: "1.0.0"            # change the checksums in group_vars/all.yml with it
-# single_node_enable_fluss_server: false        # run a Fluss coordinator and tablet server on the node
+# single_node_enable_fluss: false               # FLUSS parcel + CSD, Fluss service, Flink jars, tiering
+# single_node_fluss_parcel_version: "1.0.0.p1"  # version in the fluss-parcel S3 repository
+# single_node_fluss_parcel_checksum: "sha1:..." # that parcel's .sha content
+# single_node_fluss_csd_checksum: "sha1:..."    # sha1 of FLUSS-<version>.jar
 # single_node_fluss_coordinator_port: 9123      # bootstrap servers port
 # single_node_fluss_tablet_port: 9124
 # single_node_fluss_data_dir: /var/lib/fluss/data
@@ -100,7 +101,7 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 # single_node_fluss_datalake_enabled: true      # tier tables to Iceberg through the Hive Metastore
 # single_node_fluss_iceberg_warehouse: /warehouse/tablespace/external/hive  # HDFS
 # single_node_fluss_start_tiering: true         # submit the tiering service job to YARN
-# single_node_fluss_server_config: {}           # extra server.yaml keys, e.g. {"log.segment.file-size": "512mb"}
+# single_node_fluss_server_config: {}           # extra Fluss keys (fluss.properties safety valve), e.g. {"log.segment.file-size": "512mb"}
 
 ### Foundational credentials
 #

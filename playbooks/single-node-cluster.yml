@@ -242,6 +242,49 @@
       vars:
         cloudera_manager_csds: "{{ single_node_csds }}"
 
+    # The FLUSS CSD and parcel come from a public GitHub release. They are not
+    # passed to cm_csd, which sends the Cloudera repository credentials with
+    # every download. The parcel goes into CM's local parcel repository because
+    # GitHub release URLs redirect to a CDN.
+    - name: Install the FLUSS CSD and parcel
+      when: single_node_enable_fluss | bool
+      block:
+        - name: Download the FLUSS CSD
+          ansible.builtin.get_url:
+            url: "{{ single_node_fluss_csd_url }}"
+            dest: "/opt/cloudera/csd/{{ single_node_fluss_csd_url | basename }}"
+            checksum: "{{ single_node_fluss_csd_checksum }}"
+            owner: cloudera-scm
+            group: cloudera-scm
+            mode: "0644"
+          register: __fluss_csd
+
+        - name: Restart Cloudera Manager to load the FLUSS CSD
+          when: __fluss_csd.changed # noqa: no-handler
+          ansible.builtin.systemd:
+            name: cloudera-scm-server
+            state: restarted
+
+        - name: Download the FLUSS parcel into the local parcel repository
+          ansible.builtin.get_url:
+            url: "{{ single_node_fluss_release_url }}/{{ __fluss_parcel }}"
+            dest: "/opt/cloudera/parcel-repo/{{ __fluss_parcel }}"
+            checksum: "{{ single_node_fluss_parcel_checksum }}"
+            owner: cloudera-scm
+            group: cloudera-scm
+            mode: "0644"
+            timeout: 600
+          vars:
+            __fluss_parcel: "FLUSS-{{ single_node_fluss_parcel_version }}-el{{ ansible_facts['distribution_major_version'] }}.parcel"
+
+        - name: Write the FLUSS parcel checksum file
+          ansible.builtin.copy:
+            dest: "/opt/cloudera/parcel-repo/FLUSS-{{ single_node_fluss_parcel_version }}-el{{ ansible_facts['distribution_major_version'] }}.parcel.sha"
+            content: "{{ single_node_fluss_parcel_checksum | regex_replace('^sha1:', '') }}\n"
+            owner: cloudera-scm
+            group: cloudera-scm
+            mode: "0644"
+
     # The console is reached by public IP, which does not match the node's FQDN.
     # With host header injection prevention on, CM rejects the login POST
     # (/j_spring_security_check). Turn it off; this deployment is for testing only.
@@ -315,6 +358,16 @@
       cloudera.cluster.cm_config:
         parameters:
           remote_parcel_repo_urls: "{{ single_node_parcel_repo_urls | join(',') }}"
+
+    - name: Refresh parcel repositories to pick up the local FLUSS parcel
+      when: single_node_enable_fluss | bool
+      ansible.builtin.uri:
+        url: "http://{{ cm_api_host }}:7180/api/v58/cm/commands/refreshParcelRepos"
+        method: POST
+        url_username: admin
+        url_password: "{{ cloudera_manager_admin_password }}"
+        force_basic_auth: true
+      changed_when: false
 
     - name: Wait for the Cloudera Manager agent to register the node
       cloudera.cluster.host_info:
@@ -481,7 +534,8 @@
     __flink_home: /opt/cloudera/parcels/FLINK/lib/flink
     __flink_lib: "{{ __flink_home }}/lib"
     __flink_extra: /opt/cloudera/flink-extra-libs
-    __flink_downloads: "{{ single_node_flink_downloads + ((single_node_enable_fluss | bool) | ternary(single_node_fluss_flink_downloads, [])) }}"
+    __flink_downloads: "{{ single_node_flink_downloads }}"
+    __fluss_flink_lib: /opt/cloudera/parcels/FLUSS/lib/flink
   tasks:
     - name: Install the Flink extra libraries
       when: single_node_enable_flink | bool
@@ -524,7 +578,7 @@
             state: directory
             mode: "0755"
 
-        - name: Download the Kafka and Fluss connectors and the SQL client
+        - name: Download the Kafka connector and the SQL client
           ansible.builtin.get_url:
             url: "{{ __dl.url }}"
             dest: "{{ __flink_extra }}/{{ __dl.url | basename }}"
@@ -567,6 +621,61 @@
           loop_control:
             loop_var: __dl
             label: "bin/{{ __dl.url | basename }}"
+
+        # Fluss jars come from the active FLUSS parcel: the connector, Iceberg
+        # lake, and HDFS jars are copied into lib/, the tiering job into opt/.
+        - name: Find the Fluss jars in the FLUSS parcel
+          when: single_node_enable_fluss | bool
+          ansible.builtin.find:
+            paths: "{{ __fluss_flink_lib }}"
+            patterns: "*.jar"
+          register: __fluss_jars
+
+        - name: Require the Fluss jars
+          when: single_node_enable_fluss | bool
+          ansible.builtin.assert:
+            that: __fluss_jars.matched > 0
+            fail_msg: "No jars in {{ __fluss_flink_lib }}; is the FLUSS parcel activated?"
+            quiet: true
+
+        - name: Copy the Fluss jars into Flink lib/
+          when: single_node_enable_fluss | bool
+          ansible.builtin.copy:
+            src: "{{ __jar.path }}"
+            dest: "{{ __flink_lib }}/{{ __jar.path | basename }}"
+            remote_src: true
+            mode: "0644"
+          loop: "{{ __fluss_jars.files | rejectattr('path', 'search', 'fluss-flink-tiering') | list }}"
+          loop_control:
+            loop_var: __jar
+            label: "lib/{{ __jar.path | basename }}"
+
+        - name: Link the Fluss tiering job into Flink opt/
+          when: single_node_enable_fluss | bool
+          ansible.builtin.file:
+            src: "{{ __jar.path }}"
+            dest: "{{ __flink_home }}/opt/{{ __jar.path | basename }}"
+            state: link
+          loop: "{{ __fluss_jars.files | selectattr('path', 'search', 'fluss-flink-tiering') | list }}"
+          loop_control:
+            loop_var: __jar
+            label: "opt/{{ __jar.path | basename }}"
+
+    # The parcel creates the fluss user when it is distributed
+    - name: Create the Fluss data and log directories
+      when: single_node_enable_fluss | bool
+      ansible.builtin.file:
+        path: "{{ __dir }}"
+        state: directory
+        owner: fluss
+        group: fluss
+        mode: "0755"
+      loop:
+        - /var/lib/fluss
+        - "{{ single_node_fluss_data_dir }}"
+        - /var/log/fluss
+      loop_control:
+        loop_var: __dir
 
 - name: Provision single-node cluster services
   hosts: localhost
@@ -859,9 +968,42 @@
       register: __flink
       notify: Services updated
 
+    # Service type FLUSS comes from the FLUSS CSD (github.com/campossalex/fluss_parcel)
+    - name: Establish Fluss service
+      when: single_node_enable_fluss | bool
+      vars:
+        __nn: "hdfs://{{ groups['single_node'] | first }}:8020"
+        __safety_valve: "{{ single_node_fluss_server_config.items() | map('join', '=') | join('\n') }}"
+      cloudera.cluster.service:
+        cluster: "{{ cluster_name }}"
+        name: fluss
+        type: FLUSS
+        config:
+          zookeeper_service: "{{ __zookeeper.service.name }}"
+          hdfs_service: "{{ __hdfs.service.name }}"
+          remote_data_dir: "{{ single_node_fluss_remote_data_dir }}"
+          default.replication.factor: 1
+          datalake.enabled: "{{ single_node_fluss_datalake_enabled | bool | lower }}"
+          datalake.format: iceberg
+          datalake.iceberg.type: hive
+          datalake.iceberg.uri: "thrift://{{ groups['single_node'] | first }}:9083"
+          datalake.iceberg.warehouse: "{{ __nn }}{{ single_node_fluss_iceberg_warehouse }}"
+        role_config_groups:
+          - type: FLUSS_COORDINATOR
+            config:
+              coordinator_port: "{{ single_node_fluss_coordinator_port }}"
+              fluss.properties_role_safety_valve: "{{ __safety_valve | default(omit, true) }}"
+          - type: FLUSS_TABLET_SERVER
+            config:
+              tablet_port: "{{ single_node_fluss_tablet_port }}"
+              data.dir: "{{ single_node_fluss_data_dir }}"
+              fluss.properties_role_safety_valve: "{{ __safety_valve | default(omit, true) }}"
+      register: __fluss
+      notify: Services updated
+
     - name: Define the roles to place on the node
       ansible.builtin.set_fact:
-        single_node_roles: "{{ core_roles + hbase_roles + kafka_roles + hue_roles + impala_roles + sr_roles + smm_roles + flink_roles }}"
+        single_node_roles: "{{ core_roles + hbase_roles + kafka_roles + hue_roles + impala_roles + sr_roles + smm_roles + flink_roles + fluss_roles }}"
       vars:
         core_roles:
           - { service: zookeeper, type: SERVER }
@@ -901,6 +1043,9 @@
         flink_roles: "{{ (single_node_enable_flink | bool) | ternary([
           {'service': 'flink', 'type': 'FLINK_HISTORY_SERVER'},
           {'service': 'flink', 'type': 'GATEWAY'}], []) }}"
+        fluss_roles: "{{ (single_node_enable_fluss | bool) | ternary([
+          {'service': 'fluss', 'type': 'FLUSS_COORDINATOR'},
+          {'service': 'fluss', 'type': 'FLUSS_TABLET_SERVER'}], []) }}"
 
 - name: Assign all roles to the node
   hosts: localhost
@@ -1004,6 +1149,7 @@
       - schemaregistry
       - hive
       - hive_on_tez
+      - fluss
       - impala
       - hue
       - streams_messaging_manager
@@ -1011,6 +1157,31 @@
   module_defaults:
     group/cloudera.cluster.deployment: *cm_api
   tasks:
+    # On a running cluster, a newly added Fluss service is started by the
+    # cluster restart below, which skips the CSD's First Run steps. Create its
+    # HDFS remote data directory first (the CSD's CreateFlussRemoteDir command).
+    - name: Prepare a newly added Fluss service
+      when: single_node_enable_fluss | bool
+      block:
+        - name: Read service states before starting
+          ansible.builtin.uri:
+            url: "http://{{ cm_api_host }}:7180/api/v58/clusters/{{ single_node_cluster_name }}/services"
+            url_username: admin
+            url_password: "{{ cloudera_manager_admin_password }}"
+            force_basic_auth: true
+          register: __pre_start_states
+
+        - name: Create the Fluss remote data directory in HDFS
+          vars:
+            __states: "{{ __pre_start_states.json['items'] | items2dict(key_name='name', value_name='serviceState') }}"
+            __cm_api_url: "http://{{ cm_api_host }}:7180/api/v58"
+            __service: fluss
+            __command: CreateFlussRemoteDir
+          when:
+            - __states.get('fluss') == 'STOPPED'
+            - __states.get('hdfs') == 'STARTED'
+          ansible.builtin.include_tasks: tasks/single-node-service-first-run.yml
+
     - name: Ensure the cluster is started
       cloudera.cluster.cluster:
         name: "{{ single_node_cluster_name }}"
@@ -1053,255 +1224,62 @@
       cloudera.cluster.cm_service:
         state: restarted
 
-# Optional Apache Fluss server: a coordinator and a tablet server on the node,
-# run by systemd. Each has its own config directory because both share the host.
-- name: Deploy the Fluss server
+# The Fluss tiering service is a Flink job that moves data from Fluss tables
+# with 'table.datalake.enabled' into Iceberg. It runs on YARN and is submitted
+# only when no copy is already running.
+- name: Start the Fluss tiering service
   hosts: single_node
   gather_facts: false
   become: true
   tags:
     - cluster
     - fluss
-  vars:
-    __fluss_home: "/opt/fluss-{{ single_node_fluss_version }}"
-    __fluss_nn: "hdfs://{{ inventory_hostname }}:8020"
-    __fluss_servers:
-      - name: coordinator
-        script: coordinator-server.sh
-        port: "{{ single_node_fluss_coordinator_port }}"
-      - name: tablet
-        script: tablet-server.sh
-        port: "{{ single_node_fluss_tablet_port }}"
-  handlers:
-    - name: Restart Fluss servers
-      ansible.builtin.systemd_service:
-        name: "fluss-{{ __srv.name }}"
-        state: restarted
-        daemon_reload: true
-      loop: "{{ __fluss_servers }}"
-      loop_control:
-        loop_var: __srv
-        label: "fluss-{{ __srv.name }}"
   tasks:
-    - name: Deploy and start Fluss
-      when: single_node_enable_fluss_server | bool
+    - name: Submit the tiering job
+      when:
+        - single_node_enable_fluss | bool
+        - single_node_enable_flink | bool
+        - single_node_fluss_datalake_enabled | bool
+        - single_node_fluss_start_tiering | bool
       block:
-        - name: Create the fluss user
-          ansible.builtin.user:
-            name: fluss
-            group: hadoop
-            system: true
-            shell: /sbin/nologin
-            create_home: false
-
-        - name: Create the Fluss directories
-          ansible.builtin.file:
-            path: "{{ __dir }}"
-            state: directory
-            owner: fluss
-            group: hadoop
-            mode: "0755"
-          loop:
-            - /var/lib/fluss
-            - "{{ single_node_fluss_data_dir }}"
-            - /var/log/fluss
-            - /etc/fluss/coordinator
-            - /etc/fluss/tablet
-          loop_control:
-            loop_var: __dir
-
-        - name: Download the Fluss distribution
-          ansible.builtin.get_url:
-            url: "{{ single_node_fluss_server_dist_url }}"
-            dest: "/opt/fluss-{{ single_node_fluss_version }}-bin.tgz"
-            checksum: "{{ single_node_fluss_server_checksum }}"
-            mode: "0644"
-            timeout: 600
-
-        - name: Unpack the Fluss distribution
-          ansible.builtin.unarchive:
-            src: "/opt/fluss-{{ single_node_fluss_version }}-bin.tgz"
-            dest: /opt
-            remote_src: true
-            creates: "{{ __fluss_home }}/bin/coordinator-server.sh"
-
-        - name: Link /opt/fluss to the installed version
-          ansible.builtin.file:
-            src: "{{ __fluss_home }}"
-            dest: /opt/fluss
-            state: link
-
-        # The Iceberg Hive catalog is not in iceberg-core, so the Iceberg plugin
-        # needs it plus the Hive Metastore client classes from the CDH parcel.
-        - name: Download the Iceberg Hive catalog into the Iceberg plugin
-          ansible.builtin.get_url:
-            url: "{{ single_node_fluss_iceberg_hive_jar.url }}"
-            dest: "{{ __fluss_home }}/plugins/iceberg/{{ single_node_fluss_iceberg_hive_jar.url | basename }}"
-            checksum: "{{ single_node_fluss_iceberg_hive_jar.checksum }}"
-            mode: "0644"
-
-        - name: Resolve the Hive Metastore client jars
-          ansible.builtin.find:
-            paths: /opt/cloudera/parcels/CDH/jars
-            patterns:
-              - "hive-exec-3.1.3000.*[0-9].jar"
-              - "libfb303-*.jar"
-          register: __fluss_hive_jars
-
-        - name: Link the Hive Metastore client jars into the Iceberg plugin
-          ansible.builtin.file:
-            src: "{{ __jar.path }}"
-            dest: "{{ __fluss_home }}/plugins/iceberg/{{ __jar.path | basename }}"
-            state: link
-          loop: "{{ __fluss_hive_jars.files }}"
-          loop_control:
-            loop_var: __jar
-            label: "{{ __jar.path | basename }}"
-
-        - name: Create the Fluss remote data directory in HDFS
-          ansible.builtin.shell: |
-            set -e
-            if hdfs dfs -test -d {{ single_node_fluss_remote_data_dir }}; then exit 0; fi
-            hdfs dfs -mkdir -p {{ single_node_fluss_remote_data_dir }}
-            hdfs dfs -chown -R fluss:hadoop {{ single_node_fluss_remote_data_dir | dirname }}
-            echo created
-          become_user: hdfs
-          register: __fluss_hdfs
-          changed_when: "'created' in __fluss_hdfs.stdout"
-
-        - name: Capture the Hadoop classpath for Fluss
-          ansible.builtin.command: hadoop classpath
-          register: __hadoop_cp
-          changed_when: false
-
-        - name: Write the Fluss environment
-          ansible.builtin.copy:
-            dest: /etc/default/fluss
-            mode: "0644"
-            content: |
-              HADOOP_CONF_DIR=/etc/hadoop/conf
-              HADOOP_CLASSPATH={{ __hadoop_cp.stdout | trim }}
-              FLUSS_LOG_DIR=/var/log/fluss
-          notify: Restart Fluss servers
-
-        - name: Copy the logging configuration for each server
-          ansible.builtin.copy:
-            src: "{{ __fluss_home }}/conf/{{ __item[1] }}"
-            dest: "/etc/fluss/{{ __item[0].name }}/{{ __item[1] }}"
-            remote_src: true
-            mode: "0644"
-          loop: "{{ __fluss_servers | product(['log4j.properties', 'log4j-console.properties', 'logback.xml', 'logback-console.xml']) | list }}"
-          loop_control:
-            loop_var: __item
-            label: "{{ __item[0].name }}/{{ __item[1] }}"
-
-        - name: Write server.yaml for each server
-          ansible.builtin.template:
-            src: fluss-server.yaml.j2
-            dest: "/etc/fluss/{{ __srv.name }}/server.yaml"
-            owner: fluss
-            group: hadoop
-            mode: "0644"
-          loop: "{{ __fluss_servers }}"
-          loop_control:
-            loop_var: __srv
-            label: "{{ __srv.name }}"
-          notify: Restart Fluss servers
-
-        - name: Install the systemd units
-          ansible.builtin.copy:
-            dest: "/etc/systemd/system/fluss-{{ __srv.name }}.service"
-            mode: "0644"
-            content: |
-              [Unit]
-              Description=Apache Fluss {{ __srv.name }} server
-              After=network-online.target
-              Wants=network-online.target
-              {% if __srv.name == 'tablet' %}
-              After=fluss-coordinator.service
-              {% endif %}
-
-              [Service]
-              User=fluss
-              Group=hadoop
-              EnvironmentFile=/etc/default/fluss
-              Environment=FLUSS_CONF_DIR=/etc/fluss/{{ __srv.name }}
-              Environment=FLUSS_PID_DIR=/var/lib/fluss
-              ExecStart=/opt/fluss/bin/{{ __srv.script }} start-foreground
-              Restart=on-failure
-              RestartSec=10
-              LimitNOFILE=65536
-
-              [Install]
-              WantedBy=multi-user.target
-          loop: "{{ __fluss_servers }}"
-          loop_control:
-            loop_var: __srv
-            label: "fluss-{{ __srv.name }}"
-          notify: Restart Fluss servers
-
-        - name: Enable and start the Fluss servers
-          ansible.builtin.systemd_service:
-            name: "fluss-{{ __srv.name }}"
-            state: started
-            enabled: true
-            daemon_reload: true
-          loop: "{{ __fluss_servers }}"
-          loop_control:
-            loop_var: __srv
-            label: "fluss-{{ __srv.name }}"
-
-        - name: Apply pending Fluss restarts
-          ansible.builtin.meta: flush_handlers
-
-        - name: Wait for the Fluss servers to listen
+        - name: Wait for the Fluss Coordinator Server
           ansible.builtin.wait_for:
             host: "{{ inventory_hostname }}"
-            port: "{{ __srv.port }}"
-            timeout: 180
-          loop: "{{ __fluss_servers }}"
-          loop_control:
-            loop_var: __srv
-            label: "{{ __srv.name }}:{{ __srv.port }}"
+            port: "{{ single_node_fluss_coordinator_port }}"
+            timeout: 300
 
-        - name: Start the Fluss tiering service
-          when:
-            - single_node_enable_flink | bool
-            - single_node_fluss_datalake_enabled | bool
-            - single_node_fluss_start_tiering | bool
-          block:
-            - name: Check for a running tiering service
-              ansible.builtin.shell: >-
-                set -o pipefail;
-                yarn application -list -appStates SUBMITTED,ACCEPTED,RUNNING 2>/dev/null
-                | grep -c fluss-tiering-service || true
-              become_user: flink
-              register: __tiering_running
-              changed_when: false
+        - name: Check for a running tiering service
+          ansible.builtin.shell: >-
+            set -o pipefail;
+            yarn application -list -appStates SUBMITTED,ACCEPTED,RUNNING 2>/dev/null
+            | grep -c fluss-tiering-service || true
+          become_user: flink
+          register: __tiering_running
+          changed_when: false
 
-            - name: Submit the tiering service job to YARN
-              when: (__tiering_running.stdout | trim | int) == 0
-              ansible.builtin.command:
-                argv:
-                  - flink
-                  - run
-                  - -t
-                  - yarn-per-job
-                  - -d
-                  - -Dyarn.application.name=fluss-tiering-service
-                  - "/opt/cloudera/parcels/FLINK/lib/flink/opt/fluss-flink-tiering-{{ single_node_fluss_version }}.jar"
-                  - --fluss.bootstrap.servers
-                  - "{{ inventory_hostname }}:{{ single_node_fluss_coordinator_port }}"
-                  - --datalake.format
-                  - iceberg
-                  - --datalake.iceberg.type
-                  - hive
-                  - --datalake.iceberg.uri
-                  - "thrift://{{ inventory_hostname }}:9083"
-                  - --datalake.iceberg.warehouse
-                  - "{{ __fluss_nn }}{{ single_node_fluss_iceberg_warehouse }}"
-              become_user: flink
-              changed_when: true
+        - name: Submit the tiering service job to YARN
+          when: (__tiering_running.stdout | trim | int) == 0
+          ansible.builtin.command:
+            argv:
+              - flink
+              - run
+              - -t
+              - yarn-per-job
+              - -d
+              - -Dyarn.application.name=fluss-tiering-service
+              - "/opt/cloudera/parcels/FLINK/lib/flink/opt/fluss-flink-tiering-{{ single_node_fluss_version }}.jar"
+              - --fluss.bootstrap.servers
+              - "{{ inventory_hostname }}:{{ single_node_fluss_coordinator_port }}"
+              - --datalake.format
+              - iceberg
+              - --datalake.iceberg.type
+              - hive
+              - --datalake.iceberg.uri
+              - "thrift://{{ inventory_hostname }}:9083"
+              - --datalake.iceberg.warehouse
+              - "hdfs://{{ inventory_hostname }}:8020{{ single_node_fluss_iceberg_warehouse }}"
+          become_user: flink
+          changed_when: true
 
 - name: Show the single-node endpoints
   hosts: localhost
@@ -1328,7 +1306,7 @@
           - "{{ (single_node_enable_flink | bool) | ternary('Flink History:    http://' ~ node_ip ~ ':18211  (SQL client: flink-sql-client on the node)', 'Flink:            disabled') }}"
           - "{{ (single_node_enable_hbase | bool) | ternary('HBase Master UI:  http://' ~ node_ip ~ ':16010', 'HBase:            disabled') }}"
           - "{{ (single_node_enable_hbase | bool) | ternary('HBase REST:       http://' ~ node_ip ~ ':20550  (info UI port 8085)', 'HBase REST:       disabled') }}"
-          - "{{ (single_node_enable_fluss_server | bool) | ternary('Fluss bootstrap:  ' ~ node_fqdn ~ ':' ~ single_node_fluss_coordinator_port, 'Fluss server:     disabled') }}"
+          - "{{ (single_node_enable_fluss | bool) | ternary('Fluss bootstrap:  ' ~ node_fqdn ~ ':' ~ single_node_fluss_coordinator_port, 'Fluss server:     disabled') }}"
           - "{{ (single_node_enable_kafka | bool) | ternary('Kafka bootstrap:  ' ~ node_fqdn ~ ':9092', 'Kafka:            disabled') }}"
           - "SSH:              ssh -F {{ name_prefix }}-ssh.config node"
           - "Service UIs link to {{ node_fqdn }}; add '{{ node_ip }} {{ node_fqdn }}' to your local /etc/hosts to follow them."

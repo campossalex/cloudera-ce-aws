@@ -115,46 +115,32 @@ single_node_flink_downloads:
     url: "https://raw.githubusercontent.com/apache/flink/release-1.20.5/flink-table/flink-sql-client/bin/sql-client.sh"
     checksum: "sha256:0d51525b78e78c31d6e78877fe6fd6dc8befda9a87553d60e39718666f290361"
 
-# Apache Fluss (see docs/deployment/single-node.md#fluss)
-# Libraries: the Fluss Flink connector, HDFS filesystem, and Iceberg lake and
-# tiering-service jars, added to Flink when single_node_enable_fluss is true
-# (lib/ entries are copied, opt/ entries linked, like single_node_flink_downloads).
-single_node_enable_fluss: true # requires Flink
-single_node_fluss_version: "1.0.0"
-single_node_fluss_maven_repo: "https://repo1.maven.org/maven2/org/apache/fluss"
-single_node_fluss_flink_downloads:
-  - dir: lib
-    url: "{{ single_node_fluss_maven_repo }}/fluss-flink-1.20/{{ single_node_fluss_version }}/fluss-flink-1.20-{{ single_node_fluss_version }}.jar"
-    checksum: "sha1:d142fd702787164cdfdd725683d4a66c30fbe4bb"
-  - dir: lib
-    url: "{{ single_node_fluss_maven_repo }}/fluss-lake-iceberg/{{ single_node_fluss_version }}/fluss-lake-iceberg-{{ single_node_fluss_version }}.jar"
-    checksum: "sha1:305a81d00684befcc89aefdaae83e5532b237828"
-  - dir: lib
-    url: "{{ single_node_fluss_maven_repo }}/fluss-fs-hdfs/{{ single_node_fluss_version }}/fluss-fs-hdfs-{{ single_node_fluss_version }}.jar"
-    checksum: "sha1:cd3bc572aa05c2b10b259783b4b0d85bfdb44d9c"
-  - dir: opt
-    url: "{{ single_node_fluss_maven_repo }}/fluss-flink-tiering/{{ single_node_fluss_version }}/fluss-flink-tiering-{{ single_node_fluss_version }}.jar"
-    checksum: "sha1:42c039194d7ecd623562d2070a3b05e15590832a"
-
-# Server: a Fluss coordinator and tablet server on the node (systemd), using the
-# cluster's ZooKeeper, HDFS for remote data, and Iceberg through HMS for tiering.
-single_node_enable_fluss_server: false
-single_node_fluss_server_dist_url: "https://archive.apache.org/dist/fluss/fluss-{{ single_node_fluss_version }}/fluss-{{ single_node_fluss_version }}-bin.tgz"
-single_node_fluss_server_checksum: "sha512:4cc134d1c5e7b9b07754b4d38903b9c6e4075d66aa7cf04eb3b053fa5095266f1d141e147417d292b3e93b642b24ea06630709de85562c3a829b640ccb7d52ca"
+# Apache Fluss, from the FLUSS parcel and CSD built and published at
+# https://github.com/campossalex/fluss_parcel and hosted in the public S3 parcel
+# repository https://fluss-parcel.s3.us-west-1.amazonaws.com/fluss/ (no credentials).
+# When true: the parcel goes into CM's local parcel repository, the CSD into
+# /opt/cloudera/csd, a Fluss service (Coordinator + Tablet Server) is added,
+# the parcel's Fluss jars are installed into Flink, and the tiering job starts.
+single_node_enable_fluss: false
+single_node_fluss_parcel_version: "1.0.0.p1"
+single_node_fluss_version: "{{ single_node_fluss_parcel_version | regex_replace('\\.p[0-9]+$', '') }}"
+single_node_fluss_release_url: "https://fluss-parcel.s3.us-west-1.amazonaws.com/fluss/{{ single_node_fluss_parcel_version }}"
+single_node_fluss_parcel_checksum: "sha1:4392064de79178e7b16d213419c82822992e91ea" # the parcel's .sha file
+single_node_fluss_csd_checksum: "sha1:0c4e023f82ad60d6a8e85dcd509d475dd637810e"
+single_node_fluss_csd_url: "{{ single_node_fluss_release_url }}/FLUSS-{{ single_node_fluss_parcel_version }}.jar"
 single_node_fluss_coordinator_port: 9123
 single_node_fluss_tablet_port: 9124
 single_node_fluss_data_dir: /var/lib/fluss/data
 single_node_fluss_remote_data_dir: /fluss/remote # on HDFS
 single_node_fluss_datalake_enabled: true # tier tables with 'table.datalake.enabled' to Iceberg
 single_node_fluss_iceberg_warehouse: /warehouse/tablespace/external/hive # on HDFS
-single_node_fluss_start_tiering: true # submit the tiering service job to YARN
-single_node_fluss_server_config: {} # extra server.yaml keys, applied last
-single_node_fluss_iceberg_hive_jar:
-  url: "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-hive-metastore/1.10.1/iceberg-hive-metastore-1.10.1.jar"
-  checksum: "sha1:1f5a4edf911f93031a09b73619b17b31c7e08079"
+single_node_fluss_start_tiering: true # submit the tiering service job to YARN (needs Flink)
+single_node_fluss_server_config: {} # extra Fluss keys, written to both roles' fluss.properties safety valve
 
 # Derived: parcels, repositories, and CSDs for the single-node cluster
-single_node_parcels: "{{ cloudera_parcels | combine((single_node_enable_flink | bool) | ternary({'FLINK': single_node_flink_parcel_version}, {})) }}"
+single_node_parcels: "{{ cloudera_parcels
+  | combine((single_node_enable_flink | bool) | ternary({'FLINK': single_node_flink_parcel_version}, {}))
+  | combine((single_node_enable_fluss | bool) | ternary({'FLUSS': single_node_fluss_parcel_version}, {})) }}"
 single_node_parcel_repo_urls: "{{ cloudera_parcel_repo_urls + ((single_node_enable_flink | bool) | ternary([single_node_flink_parcel_repo_url], [])) }}"
 single_node_csds: "{{ (single_node_enable_flink | bool) | ternary([single_node_flink_csd_url], []) }}"
 
