@@ -37,6 +37,12 @@ variable "asset_tags" {
 
 # ------- SSH Resources -------
 
+variable "ssh_key_pair_name" {
+  type        = string
+  description = "Existing EC2 key pair to launch the instances with (a key pair is created per deployment when null)"
+  default     = null
+}
+
 variable "ssh_private_key_file" {
   type        = string
   description = "Local SSH private key file path"

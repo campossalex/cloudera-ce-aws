@@ -176,11 +176,28 @@ check_license() {
   ok "License: $license"
 }
 
+check_key_pair() {
+  local name key
+  name="$(config_value ssh_key_pair)"
+  [ -n "$name" ] || return 0
+  key="$REPO/key_pair/$name.pem"
+  if [ "${command:-}" != teardown ]; then
+    [ -f "$key" ] || fail "ssh_key_pair is '$name', but key_pair/$name.pem is missing." \
+      "Copy the private key of the EC2 key pair '$name' to $key."
+    chmod 600 "$key"
+    aws ec2 describe-key-pairs --region "$AWS_REGION" --key-names "$name" >/dev/null 2>&1 \
+      || fail "EC2 key pair '$name' not found in $AWS_REGION." \
+        "Create or import it in that region, or remove ssh_key_pair from config.yml."
+  fi
+  ok "SSH key pair: $name (key_pair/$name.pem)"
+}
+
 preflight() {
   printf '%sPreflight checks%s\n' "$BOLD" "$RESET"
   check_docker
   check_aws
   check_config
+  check_key_pair
   check_license
 }
 

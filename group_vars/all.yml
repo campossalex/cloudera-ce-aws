@@ -56,7 +56,12 @@ cloudera_parcel_repo_urls:
   - https://{{ cloudera_paywall_auth }}archive.cloudera.com/p/cdh7/{{ cloudera_runtime_release }}/parcels/
   - https://archive.cloudera.com/cdh7/{{ cloudera_runtime_release }}/parcels/
 
-# Define the SSH private key file or have one generated for you
+# Existing EC2 key pair to launch the instances with (it must exist in
+# infra_region), with its private key in key_pair/<name>.pem. Empty = a key pair
+# and SSH key are created for each deployment. Set it in config.yml.
+ssh_key_pair: ""
+
+# Or define the SSH private key file (imported as a new key pair), or have one generated for you
 # ssh_pem_file: "{{ lookup('ansible.builtin.env', 'SSH_PRIVATE_KEY_FILE') }}"
 
 jdk_version: 17

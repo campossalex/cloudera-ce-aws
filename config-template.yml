@@ -154,4 +154,9 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 
 ### SSH key (uncomment to use a pre-existing key instead of generating one)
 #
+# Existing EC2 key pair in infra_region; copy its private key to key_pair/<name>.pem.
+# Unset = a key pair and SSH key are created for each deployment.
+# ssh_key_pair: "mykey"
+#
+# Or a private key file, imported as a new key pair (path must be inside the project folder):
 # ssh_pem_file: "{{ lookup('ansible.builtin.env', 'SSH_PRIVATE_KEY_FILE') }}"

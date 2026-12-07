@@ -56,6 +56,26 @@
 
           Example: 'cld-test' (not 'cld_test')
 
+    - name: Check the private key of the existing EC2 key pair (ssh_key_pair)
+      when: ssh_key_pair | default('', true) | length > 0
+      block:
+        - name: Look for the private key in key_pair/
+          ansible.builtin.stat:
+            path: "{{ playbook_dir | dirname }}/key_pair/{{ ssh_key_pair }}.pem"
+          register: __ssh_key_pair_file
+
+        - name: Require the private key of the existing EC2 key pair
+          ansible.builtin.assert:
+            that: __ssh_key_pair_file.stat.exists
+            fail_msg: |
+              ssh_key_pair is '{{ ssh_key_pair }}', but its private key is missing.
+              Copy it to key_pair/{{ ssh_key_pair }}.pem (the EC2 key pair must exist in {{ infra_region }}).
+
+        - name: Restrict the private key permissions for SSH
+          ansible.builtin.file:
+            path: "{{ __ssh_key_pair_file.stat.path }}"
+            mode: "0600"
+
   tasks:
     - name: Set Terraform variables
       ansible.builtin.template:

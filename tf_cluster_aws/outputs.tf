@@ -14,10 +14,10 @@
 
 output "ssh_key_pair" {
   value = {
-    name        = aws_key_pair.pvc_base.key_name
-    public_key  = trimspace(data.tls_public_key.selected.public_key_openssh)
-    type        = aws_key_pair.pvc_base.key_type
-    fingerprint = aws_key_pair.pvc_base.fingerprint
+    name        = local.key_name
+    public_key  = local.use_existing_keypair ? trimspace(data.aws_key_pair.existing[0].public_key) : trimspace(data.tls_public_key.selected[0].public_key_openssh)
+    type        = local.use_existing_keypair ? data.aws_key_pair.existing[0].key_type : aws_key_pair.pvc_base[0].key_type
+    fingerprint = local.use_existing_keypair ? data.aws_key_pair.existing[0].fingerprint : aws_key_pair.pvc_base[0].fingerprint
   }
   description = "SSH public key"
 }

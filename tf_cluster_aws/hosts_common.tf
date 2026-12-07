@@ -53,7 +53,7 @@ module "gateway" {
   image_id      = data.aws_ami.pvc_base.image_id
   instance_type = "t3a.medium"
   subnet_ids    = module.cluster_network.public_subnets[*].id
-  ssh_key_pair  = aws_key_pair.pvc_base.key_name
+  ssh_key_pair  = local.key_name
   security_groups = [
     module.cluster_network.intra_cluster_security_group.id,
     module.cluster_network.acme_tls_security_group.id,
@@ -104,7 +104,7 @@ module "services" {
   quantity        = 1
   image_id        = data.aws_ami.pvc_base.image_id
   instance_type   = "t3a.large"
-  ssh_key_pair    = aws_key_pair.pvc_base.key_name
+  ssh_key_pair    = local.key_name
   subnet_ids      = module.cluster_network.private_subnets[*].id
   security_groups = [module.cluster_network.intra_cluster_security_group.id]
   public_ip       = false

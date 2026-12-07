@@ -15,7 +15,10 @@
 # ------- SSH Keypair -------
 
 locals {
-  create_keypair = var.ssh_private_key_file == null ? true : false
+  # ssh_key_pair_name: launch with an existing EC2 key pair (its private key in ssh_private_key_file)
+  use_existing_keypair = var.ssh_key_pair_name != null
+  create_keypair       = !local.use_existing_keypair && var.ssh_private_key_file == null
+  key_name             = local.use_existing_keypair ? data.aws_key_pair.existing[0].key_name : aws_key_pair.pvc_base[0].key_name
 
   private_key_file = local.create_keypair ? abspath(local_sensitive_file.pem_file[0].filename) : abspath(pathexpand(var.ssh_private_key_file))
 }
@@ -35,10 +38,23 @@ resource "local_sensitive_file" "pem_file" {
 }
 
 data "tls_public_key" "selected" {
+  count               = local.use_existing_keypair ? 0 : 1
   private_key_openssh = local.create_keypair ? tls_private_key.generated_private_key[0].private_key_openssh : file(abspath(pathexpand(var.ssh_private_key_file)))
 }
 
 resource "aws_key_pair" "pvc_base" {
+  count      = local.use_existing_keypair ? 0 : 1
   key_name   = "${var.prefix}-pvc-ce"
-  public_key = trimspace(data.tls_public_key.selected.public_key_openssh)
+  public_key = trimspace(data.tls_public_key.selected[0].public_key_openssh)
+}
+
+moved {
+  from = aws_key_pair.pvc_base
+  to   = aws_key_pair.pvc_base[0]
+}
+
+# Fails the plan when the key pair does not exist in the region
+data "aws_key_pair" "existing" {
+  count    = local.use_existing_keypair ? 1 : 0
+  key_name = var.ssh_key_pair_name
 }

@@ -26,7 +26,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-{% if ssh_pem_file is defined %}
+{% if ssh_key_pair | default('', true) | length > 0 %}
+ssh_key_pair_name    = "{{ ssh_key_pair }}"
+ssh_private_key_file = "{{ playbook_dir | dirname }}/key_pair/{{ ssh_key_pair }}.pem"
+{% elif ssh_pem_file is defined %}
 ssh_private_key_file = "{{ ssh_pem_file }}"
 {% endif %}
 prefix           = "{{ name_prefix }}"

@@ -52,7 +52,7 @@ module "node" {
   quantity        = 1
   image_id        = data.aws_ami.single_node.image_id
   instance_type   = var.instance_type
-  ssh_key_pair    = aws_key_pair.single_node.key_name
+  ssh_key_pair    = local.key_name
   subnet_ids      = [aws_subnet.public.id]
   security_groups = [aws_security_group.single_node.id]
   public_ip       = true

@@ -170,6 +170,7 @@ Override these in `config.yml`:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
+| `ssh_key_pair` | (unset) | Existing EC2 key pair in `infra_region` to launch with; its private key goes in `key_pair/<name>.pem`. Unset: a key pair and `<name_prefix>-ssh-key.pem` are created per deployment |
 | `single_node_instance_type` | `r5a.2xlarge` | 8 vCPU / 64 GB. Use `r5a.4xlarge` for heavier workloads |
 | `single_node_root_volume_size` | `500` | Root volume size in GB |
 | `single_node_enable_hbase` | `true` | Deploy HBase Master, RegionServer, and REST server |

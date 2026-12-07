@@ -87,6 +87,8 @@ cloudera_license_file: "{{ playbook_dir | dirname }}/cloudera_license.txt"  # li
 ./start.sh ssh        # same as: ssh -F <name_prefix>-ssh.config node
 ```
 
+Each deployment creates its own SSH key (`<name_prefix>-ssh-key.pem`). To launch with an EC2 key pair you already have, set `ssh_key_pair: "<name>"` in `config.yml` and copy its private key to `key_pair/<name>.pem` (see [key_pair/README.md](key_pair/README.md)).
+
 **5. Tear down** when you are done, to stop AWS charges:
 
 ```bash

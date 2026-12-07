@@ -23,6 +23,8 @@ builder/build.log
 
 # Generated SSH keys and local configuration
 *.pem
+key_pair/*
+!key_pair/README.md
 *-ssh.config
 
 # Terraform deployments
@@ -60,3 +62,5 @@ cloudera_license*.txt
 
 # Documentation build artifacts
 docs/zensical/_build
+# IDE settings
+.idea/
