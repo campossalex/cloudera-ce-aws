@@ -43,8 +43,17 @@ cloudera_license_file: "{{ lookup('ansible.builtin.env', 'CDP_LICENSE_FILE') }}"
 cloudera_parcels:
   CDH: "7.3.2-1.cdh7.3.2.p20000.83281140"
 cloudera_parcel_csds: []
+# Cloudera paywall (archive.cloudera.com/p/) credentials. Set them in config.yml
+# (git-ignored), never here. Left empty, they are derived from the license file.
+cloudera_paywall_username: ""
+cloudera_paywall_password: ""
+# "user:password@" for paywalled URLs (URL-encoded), resolved when a URL is used.
+cloudera_paywall_auth: >-
+  {%- set u = cloudera_paywall_username or lookup('cloudera.cluster.cm_license', cloudera_license_file).uuid -%}
+  {%- set p = cloudera_paywall_password or lookup('cloudera.cluster.cm_license', cloudera_license_file).password -%}
+  {{ u | urlencode | replace('/', '%2F') }}:{{ p | urlencode | replace('/', '%2F') }}@
 cloudera_parcel_repo_urls:
-  - https://archive.cloudera.com/p/cdh7/{{ cloudera_runtime_release }}/parcels/
+  - https://{{ cloudera_paywall_auth }}archive.cloudera.com/p/cdh7/{{ cloudera_runtime_release }}/parcels/
   - https://archive.cloudera.com/cdh7/{{ cloudera_runtime_release }}/parcels/
 
 # Define the SSH private key file or have one generated for you
@@ -83,7 +92,7 @@ single_node_enable_schema_registry: true
 # Cloudera Streaming Analytics (Flink) parcel and CSD, used when single_node_enable_flink is true
 single_node_csa_release: "1.18.2.0"
 single_node_flink_parcel_version: "1.20.5-csa1.18.2.0-85462441"
-single_node_flink_parcel_repo_url: "https://archive.cloudera.com/p/csa/{{ single_node_csa_release }}/parcels/"
+single_node_flink_parcel_repo_url: "https://{{ cloudera_paywall_auth }}archive.cloudera.com/p/csa/{{ single_node_csa_release }}/parcels/"
 single_node_flink_csd_url: "https://archive.cloudera.com/p/csa/{{ single_node_csa_release }}/csd/FLINK-{{ single_node_flink_parcel_version }}.jar"
 
 # Extra libraries copied into Flink's lib/ so jobs and the SQL client can use

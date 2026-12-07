@@ -49,8 +49,8 @@
     - cm_repo
   vars:
     cm_license_path: "{{ cloudera_license_file }}"
-    cloudera_manager_repo_username: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).uuid }}"
-    cloudera_manager_repo_password: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).password }}"
+    cloudera_manager_repo_username: "{{ cloudera_paywall_username or lookup('cloudera.cluster.cm_license', cm_license_path).uuid }}"
+    cloudera_manager_repo_password: "{{ cloudera_paywall_password or lookup('cloudera.cluster.cm_license', cm_license_path).password }}"
   roles:
     - cloudera.exe.cm_repo
 

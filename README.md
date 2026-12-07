@@ -61,7 +61,7 @@ No Python, Ansible, or Terraform install is needed. To check everything at once:
 cp config-template.yml config.yml    # or just run ./start.sh check, which creates it
 ```
 
-Set the mandatory values in `config.yml` (`name_prefix`, `infra_region`, `common_password`, `owner_email`) and, unless you exported `CDP_LICENSE_FILE`, the license path in `cloudera_license_file`. Optionally, uncomment the `single_node_*` settings to change the instance size or turn services off. For example:
+Set the mandatory values in `config.yml` (`name_prefix`, `infra_region`, `common_password`, `owner_email`) and, unless you exported `CDP_LICENSE_FILE`, the license path in `cloudera_license_file`. The Cloudera paywall login for `archive.cloudera.com/p/` comes from the license; to use other credentials, set `cloudera_paywall_username` and `cloudera_paywall_password` in `config.yml` (never in `group_vars/all.yml`). Optionally, uncomment the `single_node_*` settings to change the instance size or turn services off. For example:
 
 ```yaml
 name_prefix: "acsnode"

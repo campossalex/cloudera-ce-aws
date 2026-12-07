@@ -97,8 +97,8 @@
         name: cloudera.exe.cm_csd
       vars:
         cm_license_path: "{{ cloudera_license_file }}"
-        cloudera_manager_repo_username: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).uuid }}"
-        cloudera_manager_repo_password: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).password }}"
+        cloudera_manager_repo_username: "{{ cloudera_paywall_username or lookup('cloudera.cluster.cm_license', cm_license_path).uuid }}"
+        cloudera_manager_repo_password: "{{ cloudera_paywall_password or lookup('cloudera.cluster.cm_license', cm_license_path).password }}"
         cloudera_manager_csd_restarted: true
         cloudera_manager_csds: "{{ cloudera_parcel_csds }}"
 
@@ -113,6 +113,7 @@
       cloudera.cluster.cm_config:
         parameters:
           remote_parcel_repo_urls: "{{ cloudera_parcel_repo_urls | join(',') }}"
+      no_log: true # the paywalled URLs carry the Cloudera repository credentials
       delegate_to: localhost
       become: false
 

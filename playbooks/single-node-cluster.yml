@@ -222,8 +222,8 @@
     - cm_server
   vars:
     cm_license_path: "{{ cloudera_license_file }}"
-    cloudera_manager_repo_username: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).uuid }}"
-    cloudera_manager_repo_password: "{{ lookup('cloudera.cluster.cm_license', cm_license_path).password }}"
+    cloudera_manager_repo_username: "{{ cloudera_paywall_username or lookup('cloudera.cluster.cm_license', cm_license_path).uuid }}"
+    cloudera_manager_repo_password: "{{ cloudera_paywall_password or lookup('cloudera.cluster.cm_license', cm_license_path).password }}"
     cloudera_manager_database_host: "{{ inventory_hostname }}"
     cloudera_manager_database_port: 5432
     cloudera_manager_host: "{{ inventory_hostname }}"
@@ -358,6 +358,7 @@
       cloudera.cluster.cm_config:
         parameters:
           remote_parcel_repo_urls: "{{ single_node_parcel_repo_urls | join(',') }}"
+      no_log: true # the paywalled URLs carry the Cloudera repository credentials
 
     - name: Refresh parcel repositories to pick up the local FLUSS parcel
       when: single_node_enable_fluss | bool

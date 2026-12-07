@@ -191,7 +191,7 @@ Override these in `config.yml`:
 | `single_node_fluss_start_tiering` | `true` | Submit the tiering service job to YARN |
 | `single_node_fluss_server_config` | `{}` | Extra Fluss keys, written to both roles' *fluss.properties* safety valve |
 
-The Flink parcel and CSD come from the Cloudera paywall archive (`archive.cloudera.com/p/`), like the CDH parcel.
+The Flink parcel and CSD come from the Cloudera paywall archive (`archive.cloudera.com/p/`), like the CDH parcel. The playbooks log in with `cloudera_paywall_username` and `cloudera_paywall_password` from `config.yml`, or, when those are unset, with the credentials derived from the license file. Don't put credentials in `cloudera_parcel_repo_urls`: `group_vars/all.yml` adds them to every paywalled URL.
 
 Disabling a service after it has been deployed does not remove it from the cluster; remove it in Cloudera Manager.
 

@@ -30,6 +30,12 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 # project folder (cloudera_license*.txt is git-ignored):
 # cloudera_license_file: "{{ playbook_dir | dirname }}/cloudera_license.txt"
 
+# Cloudera paywall credentials for archive.cloudera.com/p/ (parcels, CSDs, and
+# the Cloudera Manager packages). Keep them here (config.yml is git-ignored),
+# never in group_vars/all.yml. Leave unset to derive them from the license file.
+# cloudera_paywall_username: ""
+# cloudera_paywall_password: ""
+
 ###
 #
 # The parameters below are defined in the group_vars/all.yml file.
@@ -51,8 +57,8 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 # cloudera_parcels:                              # Note, the entries are processed in order
 #   CDH: "7.3.2-1.cdh7.3.2.p0.77083870"
 # cloudera_parcel_csds: []
-# cloudera_parcel_repo_urls:
-#   - https://archive.cloudera.com/p/cdh7/{{ cloudera_runtime_release }}/parcels/
+# cloudera_parcel_repo_urls:                    # credentials are added from cloudera_paywall_*
+#   - https://{{ cloudera_paywall_auth }}archive.cloudera.com/p/cdh7/{{ cloudera_runtime_release }}/parcels/
 #   - https://archive.cloudera.com/cdh7/{{ cloudera_runtime_release }}/parcels/
 #
 # jdk_version: 17
