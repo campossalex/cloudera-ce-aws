@@ -390,6 +390,12 @@
             cluster_hostname: "{{ cm_node }}"
           - type: ALERTPUBLISHER
             cluster_hostname: "{{ cm_node }}"
+      # After a Cloudera Manager restart the node stays registered, but CM rejects
+      # it ("Unknown host software version") until the agent's next heartbeat.
+      register: __cm_mgmt
+      until: __cm_mgmt is succeeded
+      retries: 12
+      delay: 10
 
 - name: Provision single-node cluster core
   hosts: localhost
