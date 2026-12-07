@@ -140,7 +140,7 @@ single_node_fluss_parcel_version: "1.0.0.p1"
 single_node_fluss_version: "{{ single_node_fluss_parcel_version | regex_replace('\\.p[0-9]+$', '') }}"
 single_node_fluss_release_url: "https://fluss-parcel.s3.us-west-1.amazonaws.com/fluss/{{ single_node_fluss_parcel_version }}"
 single_node_fluss_parcel_checksum: "sha1:4392064de79178e7b16d213419c82822992e91ea" # the parcel's .sha file
-single_node_fluss_csd_checksum: "sha1:0c4e023f82ad60d6a8e85dcd509d475dd637810e"
+single_node_fluss_csd_checksum: "sha1:be8e3ea3897ed9bb82824b729ef5121bae01b990"
 single_node_fluss_csd_url: "{{ single_node_fluss_release_url }}/FLUSS-{{ single_node_fluss_parcel_version }}.jar"
 single_node_fluss_coordinator_port: 9123
 single_node_fluss_tablet_port: 9124
