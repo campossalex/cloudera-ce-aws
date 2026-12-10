@@ -96,9 +96,15 @@ single_node_enable_schema_registry: true
 
 # Cloudera Streaming Analytics (Flink) parcel and CSD, used when single_node_enable_flink is true
 single_node_csa_release: "1.18.2.0"
-single_node_flink_parcel_version: "1.20.5-csa1.18.2.0-85462441"
+# The parcel's build number changes when Cloudera republishes a release (the repository
+# offered -85462441 on 2026-12-04 and -85198920 on 2026-12-10), so it is not pinned: empty
+# means the newest "<flink>-csa<release>-<build>" the repository lists. Set it to pin one.
+# The CSD accepts any FLINK parcel (it requires the tags flink and cdh), so it is pinned apart.
+single_node_flink_version: "1.20.5"
+single_node_flink_parcel_version: ""
+single_node_flink_csd_version: "{{ single_node_flink_version }}-csa{{ single_node_csa_release }}-85462441"
 single_node_flink_parcel_repo_url: "https://{{ cloudera_paywall_auth }}archive.cloudera.com/p/csa/{{ single_node_csa_release }}/parcels/"
-single_node_flink_csd_url: "https://archive.cloudera.com/p/csa/{{ single_node_csa_release }}/csd/FLINK-{{ single_node_flink_parcel_version }}.jar"
+single_node_flink_csd_url: "https://archive.cloudera.com/p/csa/{{ single_node_csa_release }}/csd/FLINK-{{ single_node_flink_csd_version }}.jar"
 
 # Extra libraries copied into Flink's lib/ so jobs and the SQL client can use
 # Kafka, the Hive Metastore (Hive catalog), and Iceberg without bundling them.

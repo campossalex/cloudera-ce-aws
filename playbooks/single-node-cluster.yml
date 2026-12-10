@@ -444,11 +444,49 @@
       vars: &parcels_url
         __parcels_url: "http://{{ hostvars[groups['single_node'] | first]['ansible_host'] }}:7180/api/v58/clusters/{{ single_node_cluster_name }}/parcels"
 
+    # FLINK's version is resolved from the repository unless pinned: the build number in a
+    # CSA release changes when Cloudera republishes it. CM lists a remote parcel only after
+    # it has read the repository's manifest, so wait for one to appear.
+    - name: Find the Flink parcel the CSA repository offers
+      when:
+        - single_node_enable_flink | bool
+        - not single_node_flink_parcel_version
+      vars:
+        <<: *parcels_url
+        __prefix: "{{ single_node_flink_version }}-csa{{ single_node_csa_release }}-"
+      ansible.builtin.uri:
+        url: "{{ __parcels_url }}"
+        url_username: admin
+        url_password: "{{ cloudera_manager_admin_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: __flink_parcels
+      until: >-
+        __flink_parcels.json['items'] | selectattr('product', 'equalto', 'FLINK')
+        | map(attribute='version') | select('match', __prefix | regex_escape) | list | length > 0
+      retries: 20
+      delay: 15
+
+    - name: Use that Flink parcel version
+      ansible.builtin.set_fact:
+        __single_node_parcels: >-
+          {{ single_node_parcels | combine({'FLINK': __flink_version}) if (single_node_enable_flink | bool) else single_node_parcels }}
+      vars:
+        __prefix: "{{ single_node_flink_version }}-csa{{ single_node_csa_release }}-"
+        __flink_version: >-
+          {{ single_node_flink_parcel_version or (__flink_parcels.json['items']
+             | selectattr('product', 'equalto', 'FLINK') | map(attribute='version')
+             | select('match', __prefix | regex_escape) | sort | last) }}
+
+    - name: Show the parcels to activate
+      ansible.builtin.debug:
+        msg: "{{ __single_node_parcels }}"
+
     - name: Check which parcels are unpacked on the node
       delegate_to: "{{ groups['single_node'] | first }}"
       ansible.builtin.stat:
         path: "/opt/cloudera/parcels/{{ __parcel.key }}-{{ __parcel.value }}"
-      loop: "{{ single_node_parcels | dict2items }}"
+      loop: "{{ __single_node_parcels | dict2items }}"
       loop_control:
         loop_var: __parcel
         label: "{{ __parcel.key }}"
@@ -497,7 +535,7 @@
         name: "{{ __parcel.key }}"
         parcel_version: "{{ __parcel.value }}"
         state: activated
-      loop: "{{ single_node_parcels | dict2items }}"
+      loop: "{{ __single_node_parcels | dict2items }}"
       loop_control:
         loop_var: __parcel
         label: "{{ __parcel.value }}"
