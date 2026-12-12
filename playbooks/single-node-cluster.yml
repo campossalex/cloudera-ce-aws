@@ -1047,7 +1047,7 @@
       register: __flink
       notify: Services updated
 
-    # Service type FLUSS comes from the FLUSS CSD (github.com/campossalex/fluss_parcel)
+    # Service type FLUSS comes from the FLUSS CSD (github.com/campossalex/fluss-parcel)
     - name: Establish Fluss service
       when: single_node_enable_fluss | bool
       vars:

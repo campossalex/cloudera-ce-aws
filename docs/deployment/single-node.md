@@ -148,7 +148,7 @@ Flink Agents and Flink SQL model inference (`CREATE MODEL` / `ML_PREDICT`) are n
 single_node_enable_fluss: true
 ```
 
-Fluss comes as a Cloudera **parcel** and **CSD** (Custom Service Descriptor), built at [campossalex/fluss_parcel](https://github.com/campossalex/fluss_parcel) and hosted in a public S3 parcel repository (`https://fluss-parcel.s3.us-west-1.amazonaws.com/fluss/<version>/`), so no credentials are needed. With the setting on, the playbook does the following:
+Fluss comes as a Cloudera **parcel** and **CSD** (Custom Service Descriptor), built at [campossalex/fluss-parcel](https://github.com/campossalex/fluss-parcel) and hosted in a public S3 parcel repository (`https://fluss-parcel.s3.us-west-1.amazonaws.com/fluss/<version>/`), so no credentials are needed. With the setting on, the playbook does the following:
 
 1. **CSD:** downloads it into `/opt/cloudera/csd` and restarts Cloudera Manager, which adds the **Fluss** service type.
 2. **Parcel:** downloads it, checksum verified, into CM's local parcel repository (`/opt/cloudera/parcel-repo`). Then it refreshes the repositories and distributes and activates the parcel with the others. The local repository keeps the parcel download in Ansible, with its checksum pinned.
@@ -193,7 +193,7 @@ SELECT * FROM orders;
 
 **Querying from Impala:** once the tiering service has caught up (within `table.datalake.freshness`), the table is in the Hive Metastore as `fluss.orders`, so Impala and Hive can query it. Run `INVALIDATE METADATA fluss.orders` in Impala first.
 
-**Other Fluss versions:** to use another parcel build, build and publish it from `fluss_parcel`, then set `single_node_fluss_parcel_version`, `single_node_fluss_parcel_checksum` (the content of the parcel's `.sha` file) and `single_node_fluss_csd_checksum` (the CSD jar's sha1). `./build.sh publish` uploads it and prints both.
+**Other Fluss versions:** to use another parcel build, build and publish it from `fluss-parcel`, then set `single_node_fluss_parcel_version`, `single_node_fluss_parcel_checksum` (the content of the parcel's `.sha` file) and `single_node_fluss_csd_checksum` (the CSD jar's sha1). `./build.sh publish` uploads it and prints both.
 
 ## Configuration
 
@@ -216,7 +216,7 @@ Override these in `config.yml`:
 | `single_node_enable_flink` | `true` | Deploy the CSA parcel, Flink History Server, and Flink gateway |
 | `single_node_csa_release` | `1.18.2.0` | CSA release for the Flink parcel, CSD, connectors, and SQL client |
 | `single_node_enable_fluss` | `false` | Deploy Fluss: parcel, CSD, Fluss service, Flink jars, and tiering |
-| `single_node_fluss_parcel_version` | `1.0.0.p2` | FLUSS parcel build from `campossalex/fluss_parcel` |
+| `single_node_fluss_parcel_version` | `1.0.0.p2` | FLUSS parcel build from `campossalex/fluss-parcel` |
 | `single_node_fluss_parcel_checksum` / `single_node_fluss_csd_checksum` | (pinned) | `sha1:` of that parcel (its `.sha` file) and of its CSD jar |
 | `single_node_fluss_coordinator_port` / `single_node_fluss_tablet_port` | `9123` / `9124` | Fluss server ports |
 | `single_node_fluss_data_dir` | `/var/lib/fluss/data` | Tablet server local data |

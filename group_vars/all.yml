@@ -188,7 +188,7 @@ single_node_flink_downloads:
     checksum: "sha256:0d51525b78e78c31d6e78877fe6fd6dc8befda9a87553d60e39718666f290361"
 
 # Apache Fluss, from the FLUSS parcel and CSD built and published at
-# https://github.com/campossalex/fluss_parcel and hosted in the public S3 parcel
+# https://github.com/campossalex/fluss-parcel and hosted in the public S3 parcel
 # repository https://fluss-parcel.s3.us-west-1.amazonaws.com/fluss/ (no credentials).
 # When true: the parcel goes into CM's local parcel repository, the CSD into
 # /opt/cloudera/csd, a Fluss service (Coordinator + Tablet Server) is added,
