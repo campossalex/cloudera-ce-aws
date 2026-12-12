@@ -62,14 +62,31 @@ variable "vpc_ingress_cidr" {
   description = "List of CIDR allowed to reach the node (all ports)"
 }
 
-variable "instance_type" {
+variable "recipe" {
   type        = string
-  description = "EC2 instance type for the single node"
-  default     = "r5a.2xlarge"
+  description = "Recipe (cluster shape) name, recorded in the outputs and inventory"
+  default     = "onenode"
 }
 
-variable "root_volume_size" {
-  type        = number
-  description = "Root volume size (GB) for the single node"
-  default     = 500
+variable "host_groups" {
+  type = map(object({
+    count            = number
+    instance_type    = string
+    root_volume_size = number
+    tiers            = list(string)
+  }))
+  description = "Host groups of the recipe: node count, EC2 instance type, root volume size (GB), and tiers (master, worker)"
+  default = {
+    node = {
+      count            = 1
+      instance_type    = "r5a.2xlarge"
+      root_volume_size = 500
+      tiers            = ["master", "worker"]
+    }
+  }
+
+  validation {
+    condition     = length([for g, s in var.host_groups : g if contains(s.tiers, "master") && s.count > 0]) > 0
+    error_message = "At least one host group must carry the master tier."
+  }
 }

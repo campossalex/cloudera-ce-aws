@@ -82,7 +82,59 @@ enable_freeipa_wildcard_profile: true
 enable_postgres_tls: true
 enable_prereq_freeipa_client: true
 
-### Single-node, non-secured topology (see playbooks/single-node-*.yml)
+### Recipe clusters: non-secured test clusters (see recipes/ and playbooks/single-node-*.yml)
+# The recipe picks the cluster shape: onenode (default) or small. start.sh loads
+# recipes/<recipe>.yml, which overrides the onenode defaults below.
+recipe: onenode
+recipe_host_groups:
+  node:
+    count: 1
+    instance_type: "{{ single_node_instance_type }}"
+    root_volume_size: "{{ single_node_root_volume_size }}"
+    tiers: [master, worker]
+recipe_replication: 1
+recipe_impalad_memory_limit_gb: 8
+
+# Which roles each tier carries. A host gets the roles of all its tiers plus
+# the "all" list; roles of disabled services are dropped.
+recipe_role_placement:
+  master:
+    - { service: zookeeper, type: SERVER }
+    - { service: hdfs, type: NAMENODE }
+    - { service: hdfs, type: SECONDARYNAMENODE }
+    - { service: hdfs, type: BALANCER }
+    - { service: yarn, type: RESOURCEMANAGER }
+    - { service: yarn, type: JOBHISTORY }
+    - { service: hive, type: HIVEMETASTORE }
+    - { service: hive_on_tez, type: HIVESERVER2 }
+    - { service: hbase, type: MASTER }
+    - { service: hbase, type: HBASERESTSERVER }
+    - { service: kafka, type: KRAFT }
+    - { service: hue, type: HUE_SERVER }
+    - { service: impala, type: STATESTORE }
+    - { service: impala, type: CATALOGSERVER }
+    - { service: schemaregistry, type: SCHEMA_REGISTRY_SERVER }
+    - { service: streams_messaging_manager, type: STREAMS_MESSAGING_MANAGER_SERVER }
+    - { service: streams_messaging_manager, type: STREAMS_MESSAGING_MANAGER_UI }
+    - { service: flink, type: FLINK_HISTORY_SERVER }
+    - { service: fluss, type: FLUSS_COORDINATOR }
+  worker:
+    - { service: hdfs, type: DATANODE }
+    - { service: yarn, type: NODEMANAGER }
+    - { service: hbase, type: REGIONSERVER }
+    - { service: kafka, type: KAFKA_BROKER }
+    - { service: impala, type: IMPALAD }
+    - { service: fluss, type: FLUSS_TABLET_SERVER }
+  all:
+    - { service: hdfs, type: GATEWAY }
+    - { service: yarn, type: GATEWAY }
+    - { service: tez, type: GATEWAY }
+    - { service: hive, type: GATEWAY }
+    - { service: hbase, type: GATEWAY }
+    - { service: kafka, type: GATEWAY }
+    - { service: flink, type: GATEWAY }
+
+# Services of the onenode instance (instance type, volume, and switches below also apply to small)
 single_node_instance_type: "r5a.2xlarge"
 single_node_root_volume_size: 500
 single_node_cluster_name: single-node-cluster
@@ -163,6 +215,22 @@ single_node_parcels: "{{ cloudera_parcels
   | combine((single_node_enable_fluss | bool) | ternary({'FLUSS': single_node_fluss_parcel_version}, {})) }}"
 single_node_parcel_repo_urls: "{{ cloudera_parcel_repo_urls + ((single_node_enable_flink | bool) | ternary([single_node_flink_parcel_repo_url], [])) }}"
 single_node_csds: "{{ (single_node_enable_flink | bool) | ternary([single_node_flink_csd_url], []) }}"
+
+# Derived: the services this cluster runs, and the roles of each host
+recipe_services: "{{ ['zookeeper', 'hdfs', 'yarn', 'tez', 'hive', 'hive_on_tez']
+  + ((single_node_enable_hbase | bool) | ternary(['hbase'], []))
+  + ((single_node_enable_kafka | bool) | ternary(['kafka'], []))
+  + ((single_node_enable_hue | bool) | ternary(['hue'], []))
+  + ((single_node_enable_impala | bool) | ternary(['impala'], []))
+  + ((single_node_enable_schema_registry | bool) | ternary(['schemaregistry'], []))
+  + ((single_node_enable_smm | bool and single_node_enable_kafka | bool) | ternary(['streams_messaging_manager'], []))
+  + ((single_node_enable_flink | bool) | ternary(['flink'], []))
+  + ((single_node_enable_fluss | bool) | ternary(['fluss'], [])) }}"
+# For a host: its tiers (recipe_tiers, set by Terraform as JSON) pick its role lists
+recipe_host_tiers: "{{ (recipe_tiers | from_json) if (recipe_tiers | default([])) is string else (recipe_tiers | default(['master', 'worker'])) }}"
+recipe_host_roles: "{{ (recipe_role_placement['all'] + (recipe_host_tiers | map('extract', recipe_role_placement) | flatten))
+  | selectattr('service', 'in', recipe_services) | unique | list }}"
+recipe_cm_host: "{{ groups['cm_server'] | default(groups['single_node']) | first }}"
 
 ### Foundational credentials
 cloudera_manager_database_password: "{{ common_password }}"

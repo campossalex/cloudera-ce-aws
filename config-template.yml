@@ -81,10 +81,16 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 # enable_postgres_tls: true                     # PostgreSQL TLS enrollment via FreeIPA
 # enable_prereq_freeipa_client: true             # Include prereq_freeipa_client role
 
-### Single-node, non-secured topology (testing only; see docs/deployment/single-node.md)
+### Recipe clusters, non-secured (testing only; see docs/deployment/single-node.md)
 #
-# single_node_instance_type: "r5a.2xlarge"     # 8 vCPU / 64 GB; use r5a.4xlarge for heavier tests
-# single_node_root_volume_size: 500             # GB
+# recipe: onenode                               # onenode (1 node, default) or small (1 CM/master + 3 workers);
+#                                               # ./start.sh deploy --recipe small overrides it
+# single_node_instance_type: "r5a.2xlarge"     # onenode: 8 vCPU / 64 GB; use r5a.4xlarge for heavier tests
+# single_node_root_volume_size: 500             # onenode: GB
+# small_master_instance_type: "r5a.2xlarge"    # small: CM node with every master role
+# small_worker_instance_type: "r5a.2xlarge"    # small: each of the 3 workers
+# small_master_root_volume_size: 300            # small: GB
+# small_worker_root_volume_size: 500            # small: GB
 # single_node_enable_hbase: true               # HBase Master, RegionServer, and REST server
 # single_node_enable_kafka: true
 # single_node_enable_schema_registry: true
@@ -94,7 +100,7 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 # single_node_enable_flink: true
 # single_node_csa_release: "1.18.2.0"           # Flink (CSA) parcel, CSD, connectors, and SQL client
 #
-### Apache Fluss (single-node only; see docs/deployment/single-node.md#fluss)
+### Apache Fluss (recipe clusters only; see docs/deployment/single-node.md#fluss)
 #
 # single_node_enable_fluss: false               # FLUSS parcel + CSD, Fluss service, Flink jars, tiering
 # single_node_fluss_parcel_version: "1.0.0.p1"  # version in the fluss-parcel S3 repository

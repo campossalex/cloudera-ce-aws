@@ -37,7 +37,7 @@ nav = [
     { "Cloudera Manager" = "deployment/cloudera-manager.md" },
     { "Clusters" = "deployment/clusters.md" },
     { "Ranger Policies" = "deployment/ranger-policies.md" },
-    { "Single-Node Cluster" = "deployment/single-node.md" },
+    { "Recipe Clusters (onenode, small)" = "deployment/single-node.md" },
   ] },
   { "Operations" = [
     { "Accessing the Deployment" = "operations/README.md" },

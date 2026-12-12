@@ -14,13 +14,15 @@
 # limitations under the License.
 
 
-# Single-node, non-secured deployment (testing only)
+# Recipe (onenode, small, ...) non-secured deployment (testing only)
 #
-# Provisions one public EC2 instance with Terraform (tf_single_node_aws).
-# Run with the single-node inventory:
-#   ansible-navigator run playbooks/single-node-infrastructure.yml -i inventory-single-node.yml -e @config.yml
+# Provisions the public EC2 instances of the recipe with Terraform
+# (tf_single_node_aws): one for onenode, four for small (see recipes/).
+# Run with the single-node inventory and the recipe file (default onenode):
+#   ansible-navigator run playbooks/single-node-infrastructure.yml -i inventory-single-node.yml \
+#     -e @recipes/small.yml -e @config.yml
 
-- name: Provision single-node AWS infrastructure
+- name: Provision recipe AWS infrastructure
   hosts: localhost
   connection: local
   gather_facts: false
@@ -54,6 +56,38 @@
           Invalid name_prefix: '{{ name_prefix }}'
           Use 4-7 lowercase letters, digits, or hyphens, starting with a letter
           and not ending with a hyphen (e.g. 'cld-one').
+
+    - name: Validate the recipe
+      ansible.builtin.assert:
+        that:
+          - recipe is regex('^[a-z][a-z0-9_-]*$')
+          - recipe_host_groups is mapping
+          - recipe_host_groups | dict2items | selectattr('value.tiers', 'contains', 'master') | list | length > 0
+        fail_msg: |
+          Recipe '{{ recipe }}' is not valid: it needs recipe_host_groups with at least one
+          group carrying the master tier. Pass the recipe file, e.g. -e @recipes/{{ recipe }}.yml
+
+    - name: Read the recipe of the existing deployment
+      ansible.builtin.command:
+        cmd: terraform output -raw recipe
+        chdir: "{{ tf_inventory }}"
+      register: __deployed_recipe
+      changed_when: false
+      failed_when: false
+
+    # A deployment made before recipes has state but no recipe output: it is onenode
+    - name: Refuse to switch the recipe of an existing deployment
+      vars:
+        __state_file: "{{ tf_inventory }}/terraform.tfstate"
+        __has_state: "{{ __state_file is file and ((lookup('ansible.builtin.file', __state_file) | from_json).resources | default([])) | length > 0 }}"
+        __deployed: "{{ (__deployed_recipe.rc == 0) | ternary(__deployed_recipe.stdout | trim, 'onenode') }}"
+      when: __has_state | bool
+      ansible.builtin.assert:
+        that: __deployed == recipe
+        fail_msg: |
+          This deployment ({{ name_prefix }}) was made with recipe '{{ __deployed }}', not '{{ recipe }}'.
+          Switching would replace hosts that Cloudera Manager already knows.
+          Tear it down first (./start.sh teardown), or rerun with --recipe {{ __deployed }}.
 
     - name: Check the private key of the existing EC2 key pair (ssh_key_pair)
       when: ssh_key_pair | default('', true) | length > 0
@@ -92,8 +126,8 @@
     - name: Refresh the Ansible inventory from the infrastructure
       ansible.builtin.meta: refresh_inventory
 
-- name: Ensure single node readiness
-  hosts: single_node
+- name: Ensure node readiness
+  hosts: cluster_nodes
   gather_facts: false
   tags: infra
   tasks:

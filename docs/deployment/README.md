@@ -74,7 +74,7 @@ After stages 1–3, deploy any one of the following clusters:
 !!! tip
     The cluster playbooks are designed to be run after the base deployment (infrastructure + services + CMS).
 
-For a non-secured, all-in-one test cluster on a single EC2 instance, see [Single-Node Cluster](single-node.md) instead.
+For a non-secured test cluster on one EC2 instance (`onenode`) or four (`small`), see [Recipe Clusters](single-node.md) instead.
 
 
 ## Apply Ranger Policies (Optional)

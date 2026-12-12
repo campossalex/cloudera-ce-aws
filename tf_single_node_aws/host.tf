@@ -37,10 +37,14 @@ data "aws_ami" "single_node" {
   }
 }
 
-# ------- Single Node -------
+# ------- Hosts -------
+# One module call per host group of the recipe (var.host_groups). Hosts are
+# named <prefix>-<group>-NN, for example <prefix>-node-01 for onenode and
+# <prefix>-master-01 / <prefix>-worker-01..03 for small.
 
 module "node" {
   source     = "git::https://github.com/cloudera-labs/terraform-cloudera-ce-infrastructure-aws.git//modules/hosts?ref=main"
+  for_each   = var.host_groups
   depends_on = [aws_key_pair.single_node, data.aws_ami.single_node, aws_route_table_association.public]
 
   providers = {
@@ -48,45 +52,113 @@ module "node" {
     aws.pricing_calculator = aws.price_calculator
   }
 
-  name            = "${var.prefix}-node"
-  quantity        = 1
+  name            = "${var.prefix}-${each.key}"
+  quantity        = each.value.count
   image_id        = data.aws_ami.single_node.image_id
-  instance_type   = var.instance_type
+  instance_type   = each.value.instance_type
   ssh_key_pair    = local.key_name
   subnet_ids      = [aws_subnet.public.id]
   security_groups = [aws_security_group.single_node.id]
   public_ip       = true
 
   root_volume = {
-    volume_size = var.root_volume_size
+    volume_size = each.value.root_volume_size
   }
 }
 
-resource "aws_eip" "single_node" {
-  instance = module.node.hosts[0].id
+locals {
+  # Every host, keyed "<group>-<index>", in group order; the CM node is the
+  # first host of the first group that carries the master tier.
+  hosts = merge([
+    for group, spec in var.host_groups : {
+      for i in range(spec.count) : "${group}-${i}" => {
+        group    = group
+        index    = i
+        tiers    = spec.tiers
+        instance = module.node[group].hosts[i]
+      }
+    }
+  ]...)
+
+  master_group = [for group, spec in var.host_groups : group if contains(spec.tiers, "master")][0]
+  cm_key       = "${local.master_group}-0"
+
+  host_names = { for k, h in local.hosts : k => h.instance.tags.Name }
+  host_fqdns = { for k, h in local.hosts : k => format("%s.%s", h.instance.tags.Name, var.private_domain) }
+
+  # SSH aliases: the CM node is "master" (and "node", as before), workers are worker1..N
+  worker_keys = [for k, h in local.hosts : k if k != local.cm_key]
+  ssh_aliases = merge(
+    { (local.cm_key) = "master node" },
+    { for i, k in local.worker_keys : k => "worker${i + 1}" }
+  )
+
+  # Kept for the outputs and SSH config of the CM node
+  node_name = local.host_names[local.cm_key]
+  node_fqdn = local.host_fqdns[local.cm_key]
+}
+
+resource "aws_eip" "node" {
+  for_each = local.hosts
+
+  instance = each.value.instance.id
   domain   = "vpc"
-  tags     = { Name = module.node.hosts[0].tags.Name }
-}
-
-# Provider default_tags do not reach the root EBS volume or the primary network
-# interface created with the instance, so tag them explicitly.
-resource "aws_ec2_tag" "root_volume" {
-  for_each = merge(var.asset_tags, { Name = "${module.node.hosts[0].tags.Name}-root" })
-
-  resource_id = module.node.hosts[0].root_block_device[0].volume_id
-  key         = each.key
-  value       = each.value
-}
-
-resource "aws_ec2_tag" "network_interface" {
-  for_each = merge(var.asset_tags, { Name = module.node.hosts[0].tags.Name })
-
-  resource_id = module.node.hosts[0].primary_network_interface_id
-  key         = each.key
-  value       = each.value
+  tags     = { Name = each.value.instance.tags.Name }
 }
 
 locals {
-  node_name = module.node.hosts[0].tags.Name
-  node_fqdn = format("%s.%s", local.node_name, var.private_domain)
+  host_tags = merge([
+    for k, h in local.hosts : {
+      for tag, value in merge(var.asset_tags, { Name = h.instance.tags.Name }) : "${k}/${tag}" => {
+        host  = k
+        key   = tag
+        value = value
+      }
+    }
+  ]...)
+}
+
+resource "aws_ec2_tag" "host_root_volume" {
+  for_each = local.host_tags
+
+  resource_id = local.hosts[each.value.host].instance.root_block_device[0].volume_id
+  key         = each.value.key
+  value       = each.value.key == "Name" ? "${each.value.value}-root" : each.value.value
+}
+
+resource "aws_ec2_tag" "host_network_interface" {
+  for_each = local.host_tags
+
+  resource_id = local.hosts[each.value.host].instance.primary_network_interface_id
+  key         = each.value.key
+  value       = each.value.value
+}
+
+# ------- Upgrades from the single-host layout -------
+# Keep the instance and Elastic IP of onenode deployments made before recipes.
+
+moved {
+  from = module.node
+  to   = module.node["node"]
+}
+
+moved {
+  from = aws_eip.single_node
+  to   = aws_eip.node["node-0"]
+}
+
+# The old tag resources were keyed by tag name only. Forget them without
+# deleting the tags: the host_* resources above set the same tags again.
+removed {
+  from = aws_ec2_tag.root_volume
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_ec2_tag.network_interface
+  lifecycle {
+    destroy = false
+  }
 }

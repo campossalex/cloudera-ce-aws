@@ -35,8 +35,18 @@ ssh_private_key_file = "{{ ssh_pem_file }}"
 prefix           = "{{ name_prefix }}"
 region           = "{{ infra_region }}"
 private_domain   = "{{ dns_domain }}"
-instance_type    = "{{ single_node_instance_type }}"
-root_volume_size = {{ single_node_root_volume_size }}
+recipe           = "{{ recipe }}"
+
+host_groups = {
+{% for group, spec in recipe_host_groups.items() %}
+  {{ group }} = {
+    count            = {{ spec.count | int }}
+    instance_type    = "{{ spec.instance_type }}"
+    root_volume_size = {{ spec.root_volume_size | int }}
+    tiers            = {{ spec.tiers | to_json }}
+  }
+{% endfor %}
+}
 
 vpc_ingress_cidr = [
 {%- set sep = joiner(",") %}

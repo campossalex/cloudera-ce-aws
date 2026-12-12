@@ -23,6 +23,8 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 IMAGE="${CE_IMAGE:-ghcr.io/cloudera-labs/cloudera-ce-aws:latest}"
 CONFIG="$REPO/config.yml"
 SINGLE_NODE_INVENTORY="inventory-single-node.yml"
+TF_STATE="$REPO/tf_single_node_aws/terraform.tfstate"
+DEFAULT_RECIPE="onenode"
 
 if [ -t 1 ]; then
   RED=$'\033[31m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; BOLD=$'\033[1m'; RESET=$'\033[0m'
@@ -42,15 +44,19 @@ fail() {
 
 usage() {
   cat <<EOF
-Usage: ./start.sh <command> [ansible-playbook args]
+Usage: ./start.sh <command> [--recipe <name>] [ansible-playbook args]
 
-Single-node cluster:
-  check                 Verify Docker, AWS credentials, config.yml, and the license
-  deploy   [args]       Provision the EC2 instance and deploy the cluster and services
+Recipe cluster (non-secured, for testing):
+  check                 Verify Docker, AWS credentials, config.yml, the license, and the recipe
+  deploy   [args]       Provision the EC2 instances and deploy the cluster and services
   infra    [args]       Provision (or update) the infrastructure only
   cluster  [args]       Deploy or update the cluster only (e.g. --tags flink_libs)
-  teardown [--yes]      Destroy all single-node AWS resources (asks first)
-  ssh                   Open an SSH session to the node
+  teardown [--yes]      Destroy all AWS resources of the deployment (asks first)
+  ssh      [host]       Open an SSH session: master (default), worker1, worker2, ...
+
+Recipes (--recipe, or "recipe:" in config.yml; default $DEFAULT_RECIPE):
+$(recipe_list | sed 's/^/  /')
+  A deployment keeps its recipe: to change it, tear down first.
 
 Any playbook:
   run <playbook> [args] Run any playbook with -e @config.yml (default -i inventory.yml),
@@ -64,6 +70,53 @@ Environment:
   CDP_LICENSE_FILE      License path, used when config.yml has no cloudera_license_file
   CE_IMAGE              Execution-environment image (default: $IMAGE)
 EOF
+}
+
+# Recipe names: the files in recipes/, with their first comment line as description.
+recipe_list() {
+  local f name desc
+  for f in "$REPO"/recipes/*.yml; do
+    name="$(basename "$f" .yml)"
+    desc="$(sed -nE 's/^# Recipe "[^"]+"[^:]*: //p' "$f" | head -n1)"
+    printf '%-10s %s\n' "$name" "$desc"
+  done
+}
+
+# Recipe of the existing deployment, from the Terraform state ("" if none).
+# State from before recipes has no recipe output: that deployment is onenode.
+deployed_recipe() {
+  [ -f "$TF_STATE" ] || return 0
+  grep -q '"mode": "managed"' "$TF_STATE" || return 0
+  local value
+  value="$(sed -n '/"outputs"/,/"resources"/p' "$TF_STATE" \
+    | sed -n '/"recipe": {/,/}/s/.*"value": "\([^"]*\)".*/\1/p' | head -n1)"
+  printf '%s' "${value:-onenode}"
+}
+
+# Pick the recipe: --recipe, else recipe: in config.yml, else the deployed one, else the default.
+resolve_recipe() {
+  local configured deployed
+  configured="$(config_value recipe)"
+  deployed="$(deployed_recipe)"
+  RECIPE="${RECIPE_FLAG:-${configured:-${deployed:-$DEFAULT_RECIPE}}}"
+  if [ ! -f "$REPO/recipes/$RECIPE.yml" ]; then
+    local names=()
+    mapfile -t names < <(recipe_list | awk '{print "  " $1}')
+    fail "Unknown recipe '$RECIPE'." "Available recipes:" "${names[@]}"
+  fi
+  if [ -n "$deployed" ] && [ "$deployed" != "$RECIPE" ] && [ "${command:-}" != teardown ]; then
+    fail "This deployment ($NAME_PREFIX) was made with recipe '$deployed', not '$RECIPE'." \
+      "Switching would replace hosts that Cloudera Manager already knows." \
+      "Run './start.sh teardown' first, or use --recipe $deployed."
+  fi
+  if [ "${command:-}" = teardown ] && [ -n "$deployed" ]; then RECIPE="$deployed"; fi
+  ok "Recipe: $RECIPE ($(recipe_nodes "$RECIPE") node(s))"
+}
+
+# Node count of a recipe: the sum of its host groups' "count:" values.
+recipe_nodes() {
+  awk '/^recipe_host_groups:/{in_g=1; next} in_g && /^[^[:space:]#]/{in_g=0} in_g && $1=="count:"{n+=$2} END{print n+0}' \
+    "$REPO/recipes/$1.yml"
 }
 
 # Read a top-level scalar from config.yml: strips quotes and trailing comments.
@@ -199,6 +252,7 @@ preflight() {
   check_config
   check_key_pair
   check_license
+  resolve_recipe
 }
 
 cleanup() { if [ -n "${AWS_ENV_FILE:-}" ]; then rm -f "$AWS_ENV_FILE"; fi; }
@@ -240,7 +294,8 @@ run_playbook() {
   log="$REPO/logs/${name}-$(date +%Y%m%d-%H%M%S).log"
   printf '\n%sRunning:%s ansible-playbook %s\n%sLog:%s     %s\n\n' "$BOLD" "$RESET" "$*" "$BOLD" "$RESET" "$log"
   set +e
-  docker "${DOCKER_ARGS[@]}" "$IMAGE" ansible-playbook "$@" -e @config.yml 2>&1 | tee "$log"
+  docker "${DOCKER_ARGS[@]}" "$IMAGE" ansible-playbook "$@" \
+    -e "recipe=$RECIPE" -e "@recipes/$RECIPE.yml" -e @config.yml 2>&1 | tee "$log"
   local rc="${PIPESTATUS[0]}"
   set -e
   if [ "$rc" -eq 0 ]; then
@@ -253,6 +308,18 @@ run_playbook() {
 
 command="${1:-help}"
 if [ $# -gt 0 ]; then shift; fi
+
+# Take --recipe <name> / --recipe=<name> out of the arguments; the rest go to ansible-playbook.
+RECIPE_FLAG=""
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --recipe) [ $# -ge 2 ] || fail "--recipe needs a name, e.g. --recipe small"; RECIPE_FLAG="$2"; shift 2 ;;
+    --recipe=*) RECIPE_FLAG="${1#--recipe=}"; shift ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
 
 case "$command" in
   help|-h|--help)
@@ -289,8 +356,8 @@ case "$command" in
     done
     preflight
     if [ "$assume_yes" != true ]; then
-      printf '\n%sThis destroys every single-node AWS resource for "%s" in %s (instance, disk, VPC, Elastic IP).%s\n' \
-        "$YELLOW" "$NAME_PREFIX" "$AWS_REGION" "$RESET"
+      printf '\n%sThis destroys every AWS resource of "%s" (recipe %s) in %s: %s instance(s), their disks and Elastic IPs, and the VPC.%s\n' \
+        "$YELLOW" "$NAME_PREFIX" "$RECIPE" "$AWS_REGION" "$(recipe_nodes "$RECIPE")" "$RESET"
       read -r -p "Type the name_prefix ($NAME_PREFIX) to confirm: " answer
       [ "$answer" = "$NAME_PREFIX" ] || { echo "Aborted."; exit 1; }
     fi
@@ -300,7 +367,9 @@ case "$command" in
     check_config >/dev/null
     ssh_config="$REPO/${NAME_PREFIX}-ssh.config"
     [ -f "$ssh_config" ] || fail "No SSH config at $ssh_config." "Deploy first: ./start.sh deploy"
-    exec ssh -F "$ssh_config" node "$@"
+    host="${1:-node}"
+    if [ $# -gt 0 ]; then shift; fi
+    exec ssh -F "$ssh_config" "$host" "$@"
     ;;
   run)
     [ $# -ge 1 ] || fail "Usage: ./start.sh run <playbook> [ansible-playbook args]"

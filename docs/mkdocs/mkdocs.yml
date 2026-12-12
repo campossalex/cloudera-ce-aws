@@ -64,7 +64,7 @@ nav:
       - Services: 'deployment/services.md'
       - Cloudera Manager: 'deployment/cloudera-manager.md'
       - Clusters: 'deployment/clusters.md'
-      - Single-Node Cluster: 'deployment/single-node.md'
+      - Recipe Clusters (onenode, small): 'deployment/single-node.md'
   - Operations:
       - Accessing the Deployment: 'operations/README.md'
       - SSH Access: 'operations/ssh.md'
