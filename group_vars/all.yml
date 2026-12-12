@@ -137,7 +137,7 @@ recipe_role_placement:
 # Services of the onenode instance (instance type, volume, and switches below also apply to small)
 single_node_instance_type: "r5a.2xlarge"
 single_node_root_volume_size: 500
-single_node_cluster_name: single-node-cluster
+single_node_cluster_name: single-node-cluster # small: small-cluster (set in recipes/small.yml)
 single_node_enable_hbase: true # HBase Master, RegionServer, and REST server
 single_node_enable_kafka: true
 single_node_enable_hue: true

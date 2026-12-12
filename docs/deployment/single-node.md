@@ -34,7 +34,7 @@ A deployment keeps the recipe it was created with: `start.sh` refuses to run a d
 - A security group allowing all traffic from `ingress_cidr`
 - RHEL 9 instances, each with an Elastic IP: one for `onenode` (default `r5a.2xlarge`, 500 GB root volume), four for `small` (`r5a.2xlarge`; 300 GB on the master, 500 GB on each worker)
 - Every node resolves the others through `/etc/hosts`, and the security group allows all traffic between them
-- A cluster named `single-node-cluster` with:
+- A cluster named `single-node-cluster` (`onenode`) or `small-cluster` (`small`) with:
     - ZooKeeper, HDFS (replication factor 1 for `onenode`, 3 for `small`), YARN, Tez
     - Hive Metastore and HiveServer2 (Hive on Tez)
     - Kafka (one KRaft controller; internal topics at the recipe's replication factor), Schema Registry, and Streams Messaging Manager (SMM)

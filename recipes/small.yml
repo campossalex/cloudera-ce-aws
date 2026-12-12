@@ -27,6 +27,9 @@
 
 recipe: small
 
+# Cloudera Manager cluster name (onenode keeps single-node-cluster)
+single_node_cluster_name: small-cluster
+
 recipe_host_groups:
   master:
     count: 1
