@@ -17,20 +17,39 @@ output "vpc" {
   description = "AWS VPC"
 }
 
+output "recipe" {
+  value       = var.recipe
+  description = "Recipe (cluster shape) this deployment was made with"
+}
+
 output "node" {
   value = {
     name       = local.node_name
     fqdn       = local.node_fqdn
-    public_ip  = aws_eip.single_node.public_ip
-    private_ip = module.node.hosts[0].private_ip
+    public_ip  = aws_eip.node[local.cm_key].public_ip
+    private_ip = local.hosts[local.cm_key].instance.private_ip
   }
-  description = "Single node details"
+  description = "Cloudera Manager node details"
+}
+
+output "nodes" {
+  value = [
+    for k, h in local.hosts : {
+      name       = local.host_names[k]
+      fqdn       = local.host_fqdns[k]
+      alias      = split(" ", local.ssh_aliases[k])[0]
+      tiers      = h.tiers
+      public_ip  = aws_eip.node[k].public_ip
+      private_ip = h.instance.private_ip
+    }
+  ]
+  description = "Every node of the cluster"
 }
 
 output "pricing" {
   value = {
-    price_per_hour = try(module.node.pricing.price_per_hour, 0)
-    description    = try(module.node.pricing.description, "")
+    price_per_hour = sum([for g, spec in var.host_groups : try(tonumber(module.node[g].pricing.price_per_hour), 0) * spec.count])
+    description    = join("; ", compact([for g, spec in var.host_groups : try("${spec.count} x ${module.node[g].pricing.price_description}", "")]))
   }
-  description = "Estimated hourly cost of the single node"
+  description = "Estimated hourly cost of all nodes"
 }

@@ -12,9 +12,18 @@
      See the License for the specific language governing permissions and
      limitations under the License. -->
 
-# Single-Node Cluster (Non-Secured)
+# Recipe Clusters: onenode and small (Non-Secured)
 
-A lightweight alternative to the 10-node deployment: **one EC2 instance** runs PostgreSQL, Cloudera Manager, the Cloudera Management Service, and every cluster role.
+A lightweight alternative to the 10-node deployment. A **recipe** picks the cluster shape:
+
+| Recipe | Nodes | Layout |
+|--------|-------|--------|
+| `onenode` (default) | 1 × `r5a.2xlarge` | One EC2 instance runs PostgreSQL, Cloudera Manager, the Cloudera Management Service, and every cluster role |
+| `small` | 4 × `r5a.2xlarge` | `<prefix>-master-01` runs Cloudera Manager, PostgreSQL, the Management Service, and every master role; `<prefix>-worker-01` to `-03` run the worker roles only |
+
+Choose it with `--recipe` (`./start.sh deploy --recipe small`) or with `recipe: small` in `config.yml`; the flag wins, and with neither the recipe is `onenode`. Each recipe is a file in `recipes/`, so a new shape is a new file there.
+
+A deployment keeps the recipe it was created with: `start.sh` refuses to run a different recipe against it, because that would replace hosts Cloudera Manager already knows. Tear it down first. Deployments made before recipes existed are `onenode`, and rerunning them replaces no instance.
 
 !!! warning "Testing only"
     This topology skips all security setup. There is no FreeIPA, Kerberos, LDAP, TLS/AutoTLS, reverse proxy, Ranger, or Knox. Cloudera Manager and the service UIs are served over plain HTTP. Access is limited only by the AWS security group, which allows the CIDRs in `ingress_cidr` (by default, your current public IP). Do not load real data into it.
@@ -23,18 +32,39 @@ A lightweight alternative to the 10-node deployment: **one EC2 instance** runs P
 
 - A dedicated VPC with a single public subnet (no NAT gateway)
 - A security group allowing all traffic from `ingress_cidr`
-- One RHEL 9 instance (default `r5a.2xlarge`, 500 GB root volume) with an Elastic IP
+- RHEL 9 instances, each with an Elastic IP: one for `onenode` (default `r5a.2xlarge`, 500 GB root volume), four for `small` (`r5a.2xlarge`; 300 GB on the master, 500 GB on each worker)
+- Every node resolves the others through `/etc/hosts`, and the security group allows all traffic between them
 - A cluster named `single-node-cluster` with:
-    - ZooKeeper, HDFS (replication factor 1), YARN, Tez
+    - ZooKeeper, HDFS (replication factor 1 for `onenode`, 3 for `small`), YARN, Tez
     - Hive Metastore and HiveServer2 (Hive on Tez)
-    - Kafka (KRaft, internal topics at replication factor 1), Schema Registry, and Streams Messaging Manager (SMM)
+    - Kafka (one KRaft controller; internal topics at the recipe's replication factor), Schema Registry, and Streams Messaging Manager (SMM)
     - HBase (Master, RegionServer, and REST server)
     - Impala, Hue (Data Explorer), and Flink (Cloudera Streaming Analytics, without SQL Stream Builder)
     - Optionally, Apache Fluss (Coordinator and Tablet Server) from a Cloudera parcel and CSD, off by default
 
-Every service that needs a database (Cloudera Manager, Hive Metastore, Hue, Schema Registry, SMM) uses the same local PostgreSQL instance, without TLS. Hue's PostgreSQL driver (`psycopg2`) is built from source for Hue's Python 3.11, as Cloudera's documentation requires.
+Every service that needs a database (Cloudera Manager, Hive Metastore, Hue, Schema Registry, SMM) uses the same PostgreSQL instance on the Cloudera Manager node, without TLS. Hue's PostgreSQL driver (`psycopg2`) is built from source for Hue's Python 3.11, as Cloudera's documentation requires.
 
 Ozone, Solr, Atlas, Ranger, Knox, and SQL Stream Builder are not included.
+
+### Role layout
+
+Roles are placed by tier (`recipe_role_placement` in `group_vars/all.yml`). In `onenode` the one node carries both tiers; in `small` the master carries `master` and the workers carry `worker`. Gateways go on every node.
+
+| Service | Master tier (Cloudera Manager node) | Worker tier |
+|---------|-------------------------------------|-------------|
+| Cloudera Manager | Server, PostgreSQL, Management Service | Agent |
+| ZooKeeper | Server (1) | |
+| HDFS | NameNode, SecondaryNameNode, Balancer | DataNode |
+| YARN | ResourceManager, JobHistory | NodeManager |
+| Hive | Metastore, HiveServer2 | |
+| HBase | Master, REST server | RegionServer |
+| Kafka | KRaft controller (1) | Broker |
+| Impala | StateStore, Catalog Server | Impala daemon |
+| Hue, Schema Registry, SMM | All their roles | |
+| Flink | History Server | |
+| Fluss | Coordinator | Tablet Server |
+
+With `small`, HDFS, Kafka (`min.insync.replicas` 2), SMM topics, and Fluss replicate 3 times, once per worker, and each Impala daemon gets a 16 GB memory limit (8 GB on `onenode`).
 
 It uses its own Terraform project (`tf_single_node_aws/`) and inventory (`inventory-single-node.yml`), so it does not interfere with a multi-node deployment from the same checkout. Both use `name_prefix`, so give each deployment a different prefix.
 
@@ -43,19 +73,20 @@ It uses its own Terraform project (`tf_single_node_aws/`) and inventory (`invent
 Prerequisites are the same as the main deployment (AWS credentials, the license path in `cloudera_license_file` or `CDP_LICENSE_FILE`, and a `config.yml` with the mandatory values). See [Getting Started](../getting-started/README.md).
 
 ```bash
-./start.sh check    # Docker, AWS credentials, config.yml, license
-./start.sh deploy
+./start.sh check                    # Docker, AWS credentials, config.yml, license, recipe
+./start.sh deploy                   # onenode, or the recipe in config.yml
+./start.sh deploy --recipe small    # 4 nodes
 ```
 
-With `ansible-navigator` instead:
+With `ansible-navigator` instead, pass the recipe file before `config.yml`:
 
 ```bash
-ansible-navigator run playbooks/single-node-infrastructure.yml playbooks/single-node-cluster.yml -i inventory-single-node.yml -e @config.yml
+ansible-navigator run playbooks/single-node-infrastructure.yml playbooks/single-node-cluster.yml -i inventory-single-node.yml -e @recipes/small.yml -e @config.yml
 ```
 
 The `-i inventory-single-node.yml` flag (added by `start.sh` automatically) points Ansible at the single-node Terraform state instead of the default `tf_cluster_aws`.
 
-At the end, the playbook prints the endpoints:
+At the end, the playbook prints the endpoints. UIs run on the Cloudera Manager node, so `<public-ip>` is that node's address:
 
 | Endpoint | URL |
 |----------|-----|
@@ -63,16 +94,16 @@ At the end, the playbook prints the endpoints:
 | HDFS NameNode | `http://<public-ip>:9870` |
 | YARN ResourceManager | `http://<public-ip>:8088` |
 | Hue | `http://<public-ip>:8888` (create the first user on first login) |
-| Impala daemon | `http://<public-ip>:25000` (clients: port 21050) |
+| Impala daemon | `http://<node>:25000` on each node with the worker tier (clients: port 21050) |
 | Streams Messaging Manager | `http://<public-ip>:9991` |
 | Schema Registry | `http://<public-ip>:7788` |
 | Flink History Server | `http://<public-ip>:18211` |
 | HBase Master | `http://<public-ip>:16010` |
 | HBase REST server | `http://<public-ip>:20550` (info UI: port 8085) |
-| Kafka bootstrap | `<fqdn>:9092` |
-| Fluss bootstrap (when Fluss is enabled) | `<fqdn>:9123` |
+| Kafka bootstrap | `<worker-fqdn>:9092` for each worker |
+| Fluss bootstrap (when Fluss is enabled) | `<cm-fqdn>:9123` |
 
-Links inside the UIs use the node's internal FQDN (`<name_prefix>-node-01.cldr.arpa`). To follow them, add `<public-ip> <fqdn>` to your local `/etc/hosts`.
+Links inside the UIs use the nodes' internal FQDNs (`<name_prefix>-node-01.cldr.arpa`, or `<name_prefix>-master-01` and `-worker-01..03` for `small`). To follow them, add the `<public-ip> <fqdn>` lines the playbook prints to your local `/etc/hosts`.
 
 ## Flink
 
@@ -90,7 +121,7 @@ Flink runs on YARN from the Cloudera Streaming Analytics (CSA) parcel, whose ver
 
 Downloads are checked against pinned checksums and kept in `/opt/cloudera/flink-extra-libs`. Parcel jars are found by glob from `single_node_flink_parcel_libs`. Everything that goes into `lib/` is **copied, not linked**: whenever a Flink role starts (the History Server, at cluster start), the Flink CSD's `set-dependencies.sh` deletes every symlink in `lib/`, so linked jars disappear right after the deployment. The SQL client and gateway in `opt/` stay linked; `opt/` is not cleaned. Rerun the libraries step alone with `--tags flink_libs`, for example on a cluster deployed before this change, or after a Flink parcel upgrade (the new parcel has a fresh `lib/`).
 
-To check that Kafka, the Hive Metastore, and Iceberg work end to end, run the SQL client on the node as the `flink` user (`sudo -u flink flink-sql-client`):
+To check that Kafka, the Hive Metastore, and Iceberg work end to end, run the SQL client on the Cloudera Manager node as the `flink` user (`sudo -u flink flink-sql-client`):
 
 ```sql
 CREATE CATALOG hive WITH ('type'='hive', 'hive-conf-dir'='/etc/hive/conf');
@@ -121,7 +152,7 @@ Fluss comes as a Cloudera **parcel** and **CSD** (Custom Service Descriptor), bu
 
 1. **CSD:** downloads it into `/opt/cloudera/csd` and restarts Cloudera Manager, which adds the **Fluss** service type.
 2. **Parcel:** downloads it, checksum verified, into CM's local parcel repository (`/opt/cloudera/parcel-repo`). Then it refreshes the repositories and distributes and activates the parcel with the others. The local repository keeps the parcel download in Ansible, with its checksum pinned.
-3. **Service:** adds a `fluss` service with a **Fluss Coordinator Server** (port 9123) and a **Fluss Tablet Server** (port 9124). It depends on ZooKeeper (under `/fluss`) and HDFS (remote data in `/fluss/remote`, which First Run creates), and runs with replication factor 1. Lakehouse storage is set to Iceberg through the Hive Metastore.
+3. **Service:** adds a `fluss` service with a **Fluss Coordinator Server** (port 9123) on the Cloudera Manager node and a **Fluss Tablet Server** (port 9124) on every worker-tier node: one for `onenode`, three for `small`. It depends on ZooKeeper (under `/fluss`) and HDFS (remote data in `/fluss/remote`, which First Run creates), and runs with the recipe's replication factor (1 for `onenode`, 3 for `small`). Cloudera Manager gives each Tablet Server its own `tablet-server.id`. Lakehouse storage is set to Iceberg through the Hive Metastore.
 4. **Flink jars:** copies the Fluss jars from the parcel into Flink's `lib/` (connector, Iceberg lake, HDFS). The tiering job jar is linked into `opt/`.
 5. **Tiering service:** submits the Fluss tiering job to YARN as the `fluss-tiering-service` application, if it isn't already running.
 
@@ -171,10 +202,13 @@ Override these in `config.yml`:
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `ssh_key_pair` | (unset) | Existing EC2 key pair in `infra_region` to launch with; its private key goes in `key_pair/<name>.pem`. Unset: a key pair and `<name_prefix>-ssh-key.pem` are created per deployment |
-| `single_node_instance_type` | `r5a.2xlarge` | 8 vCPU / 64 GB. Use `r5a.4xlarge` for heavier workloads |
-| `single_node_root_volume_size` | `500` | Root volume size in GB |
+| `recipe` | `onenode` | Cluster shape: `onenode` or `small` (or `--recipe` on the command line) |
+| `single_node_instance_type` | `r5a.2xlarge` | `onenode`: 8 vCPU / 64 GB. Use `r5a.4xlarge` for heavier workloads |
+| `single_node_root_volume_size` | `500` | `onenode`: root volume size in GB |
+| `small_master_instance_type` / `small_worker_instance_type` | `r5a.2xlarge` | `small`: instance types of the master and of the 3 workers |
+| `small_master_root_volume_size` / `small_worker_root_volume_size` | `300` / `500` | `small`: root volume sizes in GB |
 | `single_node_enable_hbase` | `true` | Deploy HBase Master, RegionServer, and REST server |
-| `single_node_enable_kafka` | `true` | Deploy a Kafka broker and KRaft controller |
+| `single_node_enable_kafka` | `true` | Deploy Kafka brokers (one per worker-tier node) and a KRaft controller |
 | `single_node_enable_schema_registry` | `true` | Deploy Schema Registry (and its database) |
 | `single_node_enable_smm` | `true` | Deploy Streams Messaging Manager (and its database); requires Kafka |
 | `single_node_enable_hue` | `true` | Deploy Hue (and its database) |
@@ -206,7 +240,8 @@ The playbook can be rerun safely, in whole (`./start.sh deploy` or `./start.sh c
 ## SSH
 
 ```bash
-./start.sh ssh      # or: ssh -F <name_prefix>-ssh.config node
+./start.sh ssh            # the Cloudera Manager node; or: ssh -F <name_prefix>-ssh.config master
+./start.sh ssh worker2    # small: worker1, worker2, worker3
 ```
 
 ## Tear Down
@@ -215,3 +250,5 @@ The playbook can be rerun safely, in whole (`./start.sh deploy` or `./start.sh c
 ./start.sh teardown
 # or: ansible-navigator run playbooks/single-node-teardown.yml -i inventory-single-node.yml -e @config.yml
 ```
+
+Teardown destroys every node of the deployment, whatever its recipe.

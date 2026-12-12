@@ -39,9 +39,9 @@ Run `./start.sh help` for all commands. If you already use `ansible-navigator`, 
 ansible-navigator run playbooks/infrastructure.yml playbooks/services.yml playbooks/cms.yml playbooks/ozone-cluster.yml -e @config.yml
 ```
 
-### Single-Node Test Cluster
+### Recipe Test Clusters (onenode, small)
 
-For quick, **non-secured** testing, deploy everything on one EC2 instance: Cloudera Manager plus HDFS, YARN, Hive (Metastore and HiveServer2), HBase (with the REST server), Impala, Hue (Data Explorer), Kafka, Schema Registry, Streams Messaging Manager, and Flink, plus optional Apache Fluss (as a Cloudera parcel and CSD). Kerberos, TLS, FreeIPA, and Ranger are not set up, and all UIs use plain HTTP, so use it only for test data.
+For quick, **non-secured** testing, pick a **recipe**: `onenode` (the default) deploys everything on one EC2 instance, and `small` deploys 4 instances, with Cloudera Manager and every master role on one and the worker roles (DataNode, NodeManager, RegionServer, Kafka broker, Impala daemon, Fluss Tablet Server) spread over the other three. Choose it with `./start.sh deploy --recipe small` or `recipe: small` in `config.yml`. Either way you get Cloudera Manager plus HDFS, YARN, Hive (Metastore and HiveServer2), HBase (with the REST server), Impala, Hue (Data Explorer), Kafka, Schema Registry, Streams Messaging Manager, and Flink, plus optional Apache Fluss (as a Cloudera parcel and CSD). Kerberos, TLS, FreeIPA, and Ranger are not set up, and all UIs use plain HTTP, so use it only for test data.
 
 **1. Prerequisites**
 
@@ -76,7 +76,8 @@ cloudera_license_file: "{{ playbook_dir | dirname }}/cloudera_license.txt"  # li
 **3. Deploy** (about 45 minutes, mostly the parcel download)
 
 ```bash
-./start.sh deploy
+./start.sh deploy                  # onenode (or the recipe set in config.yml)
+./start.sh deploy --recipe small   # 1 Cloudera Manager/master node + 3 workers
 ```
 
 `start.sh` checks the prerequisites first, then runs the infrastructure and cluster playbooks in the container. Output is also saved to `logs/`. The run ends by printing the endpoints. Cloudera Manager is at `http://<public-ip>:7180` (user `admin`, password `common_password`), and the services are started and ready to use. The playbook is safe to rerun if a step fails. To rerun only part of it, pass Ansible options, for example `./start.sh cluster --tags flink_libs`.
@@ -84,7 +85,8 @@ cloudera_license_file: "{{ playbook_dir | dirname }}/cloudera_license.txt"  # li
 **4. Connect**
 
 ```bash
-./start.sh ssh        # same as: ssh -F <name_prefix>-ssh.config node
+./start.sh ssh           # the Cloudera Manager node (same as: ssh -F <name_prefix>-ssh.config master)
+./start.sh ssh worker1   # small: worker1, worker2, worker3
 ```
 
 Each deployment creates its own SSH key (`<name_prefix>-ssh-key.pem`). To launch with an EC2 key pair you already have, set `ssh_key_pair: "<name>"` in `config.yml` and copy its private key to `key_pair/<name>.pem` (see [key_pair/README.md](key_pair/README.md)).
@@ -95,9 +97,9 @@ Each deployment creates its own SSH key (`<name_prefix>-ssh-key.pem`). To launch
 ./start.sh teardown   # asks you to type the name_prefix to confirm
 ```
 
-With `ansible-navigator` instead, add `-i inventory-single-node.yml -e @config.yml` to `ansible-navigator run` with the same playbooks (`single-node-infrastructure.yml` and `single-node-cluster.yml` to deploy, `single-node-teardown.yml` to tear down).
+With `ansible-navigator` instead, add `-i inventory-single-node.yml -e @recipes/<recipe>.yml -e @config.yml` to `ansible-navigator run` with the same playbooks (`single-node-infrastructure.yml` and `single-node-cluster.yml` to deploy, `single-node-teardown.yml` to tear down).
 
-See [Single-Node Cluster](docs/deployment/single-node.md) for the endpoint list, the Flink libraries (Kafka, Hive Metastore, Iceberg, SQL client), and all configuration options.
+See [Recipe Clusters](docs/deployment/single-node.md) for the role layout of each recipe, the endpoint list, the Flink libraries (Kafka, Hive Metastore, Iceberg, SQL client), and all configuration options.
 
 ## Documentation
 

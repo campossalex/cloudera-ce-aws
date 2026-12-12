@@ -61,13 +61,15 @@ data "aws_key_pair" "existing" {
 
 resource "local_file" "ssh_config" {
   filename = "../${var.prefix}-ssh.config"
-  content  = <<EOT
+  content = join("", [
+    for k, h in local.hosts : <<EOT
 
-Host ${local.node_name} ${local.node_fqdn} node
-  HostName ${aws_eip.single_node.public_ip}
+Host ${local.ssh_aliases[k]} ${local.host_names[k]} ${local.host_fqdns[k]}
+  HostName ${aws_eip.node[k].public_ip}
   User ${local.ami_user}
   IdentityFile ${local.private_key_file}
   StrictHostKeyChecking no
   UserKnownHostsFile /dev/null
 EOT
+  ])
 }
