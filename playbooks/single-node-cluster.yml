@@ -1304,6 +1304,25 @@
             port: "{{ single_node_fluss_coordinator_port }}"
             timeout: 300
 
+        # The Fluss servers create the Iceberg tables (as fluss) and the tiering
+        # service commits to them (as flink): each reads metadata the other wrote.
+        # Without an ACL for both, a schema change of a lake table (ALTER TABLE ... ADD)
+        # fails in the coordinator with "Permission denied: user=fluss". A default ACL on
+        # the warehouse is inherited by every database and table created later.
+        - name: Let Fluss and the tiering service read each other's Iceberg files
+          ansible.builtin.shell: >-
+            set -o pipefail;
+            if hdfs dfs -getfacl {{ single_node_fluss_iceberg_warehouse }}
+            | grep -q '^default:user:fluss:rwx'; then echo unchanged; else
+            hdfs dfs -setfacl -R -m
+            user:flink:rwx,user:fluss:rwx,default:user:flink:rwx,default:user:fluss:rwx
+            {{ single_node_fluss_iceberg_warehouse }}; fi
+          args:
+            executable: /bin/bash
+          become_user: hdfs
+          register: __warehouse_acl
+          changed_when: "'unchanged' not in __warehouse_acl.stdout"
+
         - name: Check for a running tiering service
           ansible.builtin.shell: >-
             set -o pipefail;

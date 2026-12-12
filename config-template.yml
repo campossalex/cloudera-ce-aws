@@ -103,7 +103,7 @@ owner_email: "{{ mandatory }}" # Used for resource tagging and pgAdmin login
 ### Apache Fluss (recipe clusters only; see docs/deployment/single-node.md#fluss)
 #
 # single_node_enable_fluss: false               # FLUSS parcel + CSD, Fluss service, Flink jars, tiering
-# single_node_fluss_parcel_version: "1.0.0.p1"  # version in the fluss-parcel S3 repository
+# single_node_fluss_parcel_version: "1.0.0.p2"  # version in the fluss-parcel S3 repository
 # single_node_fluss_parcel_checksum: "sha1:..." # that parcel's .sha content
 # single_node_fluss_csd_checksum: "sha1:..."    # sha1 of FLUSS-<version>.jar
 # single_node_fluss_coordinator_port: 9123      # bootstrap servers port

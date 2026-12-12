@@ -216,7 +216,7 @@ Override these in `config.yml`:
 | `single_node_enable_flink` | `true` | Deploy the CSA parcel, Flink History Server, and Flink gateway |
 | `single_node_csa_release` | `1.18.2.0` | CSA release for the Flink parcel, CSD, connectors, and SQL client |
 | `single_node_enable_fluss` | `false` | Deploy Fluss: parcel, CSD, Fluss service, Flink jars, and tiering |
-| `single_node_fluss_parcel_version` | `1.0.0.p1` | FLUSS parcel build from `campossalex/fluss_parcel` |
+| `single_node_fluss_parcel_version` | `1.0.0.p2` | FLUSS parcel build from `campossalex/fluss_parcel` |
 | `single_node_fluss_parcel_checksum` / `single_node_fluss_csd_checksum` | (pinned) | `sha1:` of that parcel (its `.sha` file) and of its CSD jar |
 | `single_node_fluss_coordinator_port` / `single_node_fluss_tablet_port` | `9123` / `9124` | Fluss server ports |
 | `single_node_fluss_data_dir` | `/var/lib/fluss/data` | Tablet server local data |

@@ -194,11 +194,11 @@ single_node_flink_downloads:
 # /opt/cloudera/csd, a Fluss service (Coordinator + Tablet Server) is added,
 # the parcel's Fluss jars are installed into Flink, and the tiering job starts.
 single_node_enable_fluss: false
-single_node_fluss_parcel_version: "1.0.0.p1"
+single_node_fluss_parcel_version: "1.0.0.p2"
 single_node_fluss_version: "{{ single_node_fluss_parcel_version | regex_replace('\\.p[0-9]+$', '') }}"
 single_node_fluss_release_url: "https://fluss-parcel.s3.us-west-1.amazonaws.com/fluss/{{ single_node_fluss_parcel_version }}"
-single_node_fluss_parcel_checksum: "sha1:4392064de79178e7b16d213419c82822992e91ea" # the parcel's .sha file
-single_node_fluss_csd_checksum: "sha1:be8e3ea3897ed9bb82824b729ef5121bae01b990"
+single_node_fluss_parcel_checksum: "sha1:94b36a26d7d0ef6a334ee5f51ca5566ddf0245ee" # the parcel's .sha file
+single_node_fluss_csd_checksum: "sha1:7d03a100e259fa9df6be0660533ee15f1b8cf751"
 single_node_fluss_csd_url: "{{ single_node_fluss_release_url }}/FLUSS-{{ single_node_fluss_parcel_version }}.jar"
 single_node_fluss_coordinator_port: 9123
 single_node_fluss_tablet_port: 9124
