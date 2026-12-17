@@ -32,8 +32,8 @@
 cloudera_manager_version: "7.13.2 SP2"
 cloudera_manager_release: "7.13.2.20000" # e.g. "7.13.1.400"
 
-cloudera_runtime_version: "7.3.2 SP2" # e.g. "7.1.9 SP1"
-cloudera_runtime_release: "7.3.2.20000" # e.g. "7.1.9.1000"
+cloudera_runtime_version: "7.3.2 SP1" # e.g. "7.1.9 SP1"
+cloudera_runtime_release: "7.3.2.10000" # e.g. "7.1.9.1000"
 
 # Path to the Cloudera license (the .txt file, not the .zip). Set it in config.yml,
 # or export CDP_LICENSE_FILE. Use an absolute path, or "{{ playbook_dir | dirname }}/<file>"
@@ -41,7 +41,7 @@ cloudera_runtime_release: "7.3.2.20000" # e.g. "7.1.9.1000"
 cloudera_license_file: "{{ lookup('ansible.builtin.env', 'CDP_LICENSE_FILE') }}"
 
 cloudera_parcels:
-  CDH: "7.3.2-1.cdh7.3.2.p20000.83281140"
+  CDH: "7.3.2-1.cdh7.3.2.p10000.82216952"
 cloudera_parcel_csds: []
 # Cloudera paywall (archive.cloudera.com/p/) credentials. Set them in config.yml
 # (git-ignored), never here. Left empty, they are derived from the license file.
